@@ -173,6 +173,9 @@ Blocks
 
             :ref:`SE_type <cal_SE_type>`,
             :ref:`SE_mode_resolved <cal_SE_mode_resolved>`,
+            :ref:`SE_mode_k_indices <cal_SE_mode_k_indices>`,
+            :ref:`SE_mode_bands <cal_SE_mode_bands>`,
+            :ref:`SE_mode_energies_eV <cal_SE_mode_energies_eV>`,
             :ref:`SE_erange <cal_SE_erange>`,
             :ref:`over_band_edge <cal_over_band_edge_self_energy>`,
             :ref:`ncarrier <cal_ncarrier_self_energy>`
@@ -1407,8 +1410,56 @@ self-energy block
 
     All ``3 * natoms`` branches are saved after the q sum and electronic
     degeneracy average. Existing total self-energy and spectrum formats are
-    preserved. The NPZ is created exclusively; use a new output directory for
-    each run.
+    preserved.  Also save full q/branch contributions for
+    selected electronic states in per-rank HDF5 files under
+    ``<outdir>/self_energy/electron_self_energy_qnu/``. Explicit
+    ``SE_mode_k_indices`` and ``SE_mode_bands`` are required when enabled;
+    existing enabled inputs must add these selections. Both the NPZ and qnu
+    directory are created exclusively; use a new output directory for each
+    run. See :ref:`electron-self-energy-modes` for axes, units, memory
+    requirements, and validation instructions.
+
+:ref:`Back to top <cal_title_keywords>`
+
+.. _cal_SE_mode_k_indices:
+.. param-card:: SE_mode_k_indices
+   :options: <b><i>*LIST[INT]*</i></b>
+   :default: None
+   :block: self-energy
+
+    Nonempty list of distinct 1-based indices on the full
+    electronic path. Required for ``SE_mode_resolved: True``. The Cartesian
+    product with ``SE_mode_bands`` defines the qnu output states, in input
+    order with the band index varying fastest. This only selects output;
+    it does not change the calculation or the original branch NPZ.
+
+:ref:`Back to top <cal_title_keywords>`
+
+.. _cal_SE_mode_bands:
+.. param-card:: SE_mode_bands
+   :options: <b><i>*LIST[INT]*</i></b>
+   :default: None
+   :block: self-energy
+
+    Nonempty list of distinct absolute 1-based initial band
+    numbers to save, all contained in ``transport.bands_indices``. Required
+    when enabled. The final-state sum still includes all configured transport
+    bands, and electronic averaging retains all their near-degenerate partners.
+
+:ref:`Back to top <cal_title_keywords>`
+
+.. _cal_SE_mode_energies_eV:
+.. param-card:: SE_mode_energies_eV
+   :options: None, <b><i>*LIST[FLOAT]*</i></b>
+   :default: None
+   :block: self-energy
+
+    Output energies relative to the Fermi energy, in eV.
+    ``None`` saves the full ``SE_erange`` grid. Otherwise each value must
+    uniquely match one grid point within an absolute tolerance of ``1e-9 eV``;
+    duplicate grid selections and off-grid energies are rejected. Input order
+    is preserved. No interpolation is performed. The full calculation grid
+    still controls final-state filtering and the original NPZ.
 
 :ref:`Back to top <cal_title_keywords>`
 

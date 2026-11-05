@@ -166,6 +166,7 @@ class InputParameterError(Exception):
     5304: The 'ncarrier' in <self-energy> block must be a number.
     5305: The 'SE_mode_resolved' in <self-energy> must be a boolean.
     5306: The configuration does not support branch-resolved electron self-energy.
+    5307: Invalid or missing electronic state/energy selection for qnu output.
     5321: The file specified by 'mesh_file' in the <fermi_surface> block does not exist or is not readable.
 
     5441: The 'omega_range' in <pomega> block must be a list of 2 numbers.

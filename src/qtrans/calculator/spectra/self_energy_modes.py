@@ -51,6 +51,8 @@ def validate_mode_configuration(config):
     if invalid:
         raise InputParameterError(5306, 'self-energy', 'SE_mode_resolved',
                                   '; '.join(invalid))
+    from .self_energy_qnu import validate_selection
+    validate_selection(config.get('self-energy', {}))
     return True
 
 
@@ -87,6 +89,10 @@ def check_mode_output(calculator):
     with mode_collective_stage(calculator, 'output preflight'):
         if calculator.rank == 0:
             path = mode_output_path(calculator)
+            if os.path.lexists(path):
+                raise FileExistsError(f'{path} already exists; use a new output directory.')
+            from .self_energy_qnu import qnu_output_path
+            path = qnu_output_path(calculator)
             if os.path.lexists(path):
                 raise FileExistsError(f'{path} already exists; use a new output directory.')
 
@@ -199,8 +205,13 @@ def write_mode_output(calculator):
                 # Exclusive creation also protects against a race after preflight.
                 with path.open('xb') as stream:
                     np.savez(stream, **payload)
+        with mode_collective_stage(calculator, 'qnu manifest output'):
+            if calculator.rank == 0:
+                from .self_energy_qnu import write_manifest
+                write_manifest(calculator, payload)
     finally:
         calculator._electron_self_energy_modes = None
+        calculator._electron_self_energy_qnu = None
 
 
 def make_mode_payload(calculator, modes, total, energies, bare, kpoints_frac,

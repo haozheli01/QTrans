@@ -209,6 +209,53 @@ static int checked_size_mul(size_t left, size_t right, size_t *result)
     return 1;
 }
 
+static int c_buffers_overlap(const void *left, size_t left_bytes,
+                             const void *right, size_t right_bytes)
+{
+    uintptr_t l = (uintptr_t)left, r = (uintptr_t)right;
+    return left_bytes && right_bytes &&
+        ((l <= r && r - l < left_bytes) || (r < l && l - r < right_bytes));
+}
+
+static int c_arrays_overlap(PyArrayObject *left, PyArrayObject *right)
+{
+    return c_buffers_overlap(PyArray_DATA(left), (size_t)PyArray_NBYTES(left),
+                             PyArray_DATA(right), (size_t)PyArray_NBYTES(right));
+}
+
+static int validate_qnu_lookup(PyArrayObject *array, npy_intp count, npy_intp selected)
+{
+    if (!PyArray_ISNOTSWAPPED(array) || PyArray_DIM(array, 0) != count ||
+        selected < 0 || selected > count) {
+        PyErr_SetString(PyExc_ValueError, "qnu lookup has incompatible size or byte order");
+        return 0;
+    }
+    unsigned char *seen = selected ? calloc((size_t)selected, 1) : NULL;
+    if (selected && seen == NULL) {
+        PyErr_NoMemory();
+        return 0;
+    }
+    npy_int64 *values = (npy_int64 *)PyArray_DATA(array);
+    npy_intp included = 0;
+    for (npy_intp i = 0; i < count; i++) {
+        npy_int64 value = values[i];
+        if (value == -1) continue;
+        if (value < 0 || value >= selected || seen[value]) {
+            free(seen);
+            PyErr_SetString(PyExc_ValueError, "qnu lookup must map selected entries bijectively");
+            return 0;
+        }
+        seen[value] = 1;
+        included++;
+    }
+    free(seen);
+    if (included != selected) {
+        PyErr_SetString(PyExc_ValueError, "qnu lookup is missing selected entries");
+        return 0;
+    }
+    return 1;
+}
+
 static int checked_size_add(size_t left, size_t right, size_t *result)
 {
     if (right > SIZE_MAX - left) return 0;
@@ -2855,15 +2902,16 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
     PyObject *weight_q_arg;
     PyObject *eta_arg;
     PyObject *sigma_mode_arg = Py_None;
+    PyObject *qnu_arg = Py_None;
 
     if (!PyArg_UnpackTuple(args, "electron_self_energy_cal_EPC_helper_sparse_batch",
-                           17, 18,
+                           17, 19,
                            &freq_arg, &atomic_mass_arg, &eigen_vec_phon_arg,
                            &phase_k_arg, &phase_kpq_arg, &cache_arg,
                            &wave_k_arg, &wave_kpq_arg, &enk_inside_arg,
                            &match_table_arg, &eig_kpq_arg, &bose_qvs_arg,
                            &fermi_kpqs_arg, &self_energy_arg, &omega_list_arg,
-                           &weight_q_arg, &eta_arg, &sigma_mode_arg)) {
+                           &weight_q_arg, &eta_arg, &sigma_mode_arg, &qnu_arg)) {
         return NULL;
     }
 
@@ -2897,6 +2945,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
     PyArrayObject *self_energy_obj;
     PyArrayObject *omega_list_obj;
     PyArrayObject *sigma_mode_obj = NULL;
+    PyArrayObject *qnu_obj = NULL, *qnu_k_obj = NULL, *qnu_energy_obj = NULL;
 
     if (!require_c_array(freq_arg, NPY_DOUBLE, 1, 0, "freq", &freq_obj) ||
         !require_c_array(atomic_mass_arg, NPY_DOUBLE, 1, 0, "atomic_mass", &atomic_mass_obj) ||
@@ -3006,6 +3055,56 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
 #undef CHECK_SHAPE_2
 #undef CHECK_SHAPE_3
 
+    if (qnu_arg != Py_None) {
+        if (!PyTuple_Check(qnu_arg) || PyTuple_GET_SIZE(qnu_arg) != 3) {
+            PyErr_SetString(PyExc_ValueError, "qnu descriptor must be (k_lookup, energy_lookup, output)");
+            return NULL;
+        }
+        if (!require_c_array(PyTuple_GET_ITEM(qnu_arg, 0), NPY_INT64, 1, 0,
+                             "qnu k lookup", &qnu_k_obj) ||
+            !require_c_array(PyTuple_GET_ITEM(qnu_arg, 1), NPY_INT64, 1, 0,
+                             "qnu energy lookup", &qnu_energy_obj) ||
+            !require_c_array(PyTuple_GET_ITEM(qnu_arg, 2), NPY_CDOUBLE, 4, 1,
+                             "qnu output", &qnu_obj)) return NULL;
+        if (!PyArray_ISNOTSWAPPED(qnu_obj) ||
+            PyArray_DIM(qnu_obj, 1) != nb_dim ||
+            PyArray_DIM(qnu_obj, 2) != nbranches_dim ||
+            !validate_qnu_lookup(qnu_k_obj, nk_dim, PyArray_DIM(qnu_obj, 0)) ||
+            !validate_qnu_lookup(qnu_energy_obj, nomegas_dim, PyArray_DIM(qnu_obj, 3))) {
+            if (!PyErr_Occurred())
+                PyErr_SetString(PyExc_ValueError, "qnu output has incompatible shape or byte order");
+            return NULL;
+        }
+        size_t qnu_bytes = 1;
+        for (int axis = 0; axis < 4; axis++) {
+            if (!checked_size_mul(qnu_bytes, (size_t)PyArray_DIM(qnu_obj, axis), &qnu_bytes)) {
+                PyErr_SetString(PyExc_OverflowError, "qnu output size overflow");
+                return NULL;
+            }
+        }
+        if (!checked_size_mul(qnu_bytes, sizeof(double complex), &qnu_bytes)) {
+            PyErr_SetString(PyExc_OverflowError, "qnu output byte size overflow");
+            return NULL;
+        }
+        PyArrayObject *other[] = {freq_obj, atomic_mass_obj, eigen_vec_phon_obj,
+            phase_k_obj, phase_kpq_obj, wave_k_obj, wave_kpq_obj, enk_inside_obj,
+            match_table_obj, eig_kpq_obj, bose_qvs_obj, fermi_kpqs_obj,
+            omega_list_obj, self_energy_obj, sigma_mode_obj, qnu_k_obj, qnu_energy_obj};
+        for (size_t i = 0; i < sizeof(other) / sizeof(other[0]); i++) {
+            if (other[i] != NULL && c_arrays_overlap(qnu_obj, other[i])) {
+                PyErr_SetString(PyExc_ValueError, "qnu output overlaps another batch array");
+                return NULL;
+            }
+        }
+        if (c_arrays_overlap(qnu_k_obj, self_energy_obj) ||
+            c_arrays_overlap(qnu_energy_obj, self_energy_obj) ||
+            (sigma_mode_obj && (c_arrays_overlap(qnu_k_obj, sigma_mode_obj) ||
+                               c_arrays_overlap(qnu_energy_obj, sigma_mode_obj)))) {
+            PyErr_SetString(PyExc_ValueError, "qnu lookup overlaps a batch output");
+            return NULL;
+        }
+    }
+
     if (cache->norbs != 0 && cache->norbs != norbs) {
         PyErr_SetString(PyExc_ValueError,
                         "cache CSR row count does not match wave-function orbital count");
@@ -3017,6 +3116,17 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
             PyErr_SetString(PyExc_ValueError,
                             "cache metadata is outside the supplied cell/atom/direction bounds");
             return NULL;
+        }
+        if (qnu_obj != NULL) {
+            void *output = PyArray_DATA(qnu_obj);
+            size_t output_bytes = (size_t)PyArray_NBYTES(qnu_obj);
+            size_t nnz = (size_t)cache->indptr[entry][norbs];
+            if (c_buffers_overlap(output, output_bytes, cache->data[entry], nnz * sizeof(double)) ||
+                c_buffers_overlap(output, output_bytes, cache->indices[entry], nnz * sizeof(int)) ||
+                c_buffers_overlap(output, output_bytes, cache->indptr[entry], ((size_t)norbs + 1) * sizeof(int))) {
+                PyErr_SetString(PyExc_ValueError, "qnu output overlaps a sparse gradient array");
+                return NULL;
+            }
         }
     }
 
@@ -3141,6 +3251,10 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
     double *omega_list = DOUBLEP(omega_list_obj);
 
     double complex *sigma_mode = sigma_mode_obj ? DCOMPLEXP(sigma_mode_obj) : NULL;
+    double complex *qnu = qnu_obj ? DCOMPLEXP(qnu_obj) : NULL;
+    npy_int64 *qnu_k = qnu_k_obj ? (npy_int64 *)PyArray_DATA(qnu_k_obj) : NULL;
+    npy_int64 *qnu_energy = qnu_energy_obj ? (npy_int64 *)PyArray_DATA(qnu_energy_obj) : NULL;
+    size_t qnu_ne = qnu_obj ? (size_t)PyArray_DIM(qnu_obj, 3) : 0;
     for (int ibranch = 0; ibranch < nbranches; ibranch++) {
         double factor = 1.0 / sqrt(2.0 * atomic_mass[0] * fabs(freq[ibranch]));
         for (int iatom = 0; iatom < natoms; iatom++) {
@@ -3174,6 +3288,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
 
 #pragma omp for schedule(dynamic, 1)
         for (int ik = 0; ik < nk; ik++) {
+            npy_int64 selected_k = qnu_k ? qnu_k[ik] : -1;
             if (phase_cached) {
                 for (Py_ssize_t entry = 0; entry < cache->n_entries; entry++) {
                     phase_thread[entry] =
@@ -3285,6 +3400,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
                                 continue;
                             }
                             for (int iomega = 0; iomega < ocount; iomega++) {
+                                npy_int64 selected_energy = qnu_energy ? qnu_energy[ostart + iomega] : -1;
                                 double complex contribution = 0.0 + 0.0 * I;
                                 for (int ibranch = 0; ibranch < nbranches; ibranch++) {
                                     double complex term =
@@ -3298,6 +3414,13 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
                                              (size_t)nbranches + (size_t)ibranch) * (size_t)nomegas +
                                             (size_t)(ostart + iomega);
                                         sigma_mode[mode_index] += term;
+                                    }
+                                    if (selected_k >= 0 && selected_energy >= 0) {
+                                        // The validated k map preserves exclusive OpenMP ownership.
+                                        size_t index = (((size_t)selected_k * (size_t)nbands +
+                                            (size_t)nband) * (size_t)nbranches +
+                                            (size_t)ibranch) * qnu_ne + (size_t)selected_energy;
+                                        qnu[index] += term;
                                     }
                                 }
                                 size_t out_index =
