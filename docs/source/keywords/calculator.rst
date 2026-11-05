@@ -1450,16 +1450,23 @@ self-energy block
 
 .. _cal_SE_mode_energies_eV:
 .. param-card:: SE_mode_energies_eV
-   :options: None, <b><i>*LIST[FLOAT]*</i></b>
-   :default: None
+   :options: null, <b><i>*LIST[FLOAT,FLOAT,FLOAT]*</i></b>
+   :default: null
    :block: self-energy
 
-    Output energies relative to the Fermi energy, in eV.
-    ``None`` saves the full ``SE_erange`` grid. Otherwise each value must
-    uniquely match one grid point within an absolute tolerance of ``1e-9 eV``;
-    duplicate grid selections and off-grid energies are rejected. Input order
-    is preserved. No interpolation is performed. The full calculation grid
-    still controls final-state filtering and the original NPZ.
+    Output energy range relative to the Fermi energy, in eV.
+    ``null`` saves the full ``SE_erange`` grid. Otherwise provide
+    ``[min, max, step]``, as for ``SE_erange``, with finite values,
+    ``min <= max``, and ``step > 0``. The grid is generated with
+    ``numpy.arange(min, max + step / 10, step)``, using the same endpoint
+    convention as ``SE_erange``. To select one energy, use ``[E, E, step]``.
+
+    Every generated energy must uniquely match one point of the full
+    ``SE_erange`` grid within an absolute tolerance of ``1e-9 eV``;
+    duplicate grid selections and off-grid energies are rejected.
+    No interpolation is performed. This range selects only the qnu HDF5
+    output; the full calculation grid still controls final-state filtering
+    and the original NPZ.
 
 :ref:`Back to top <cal_title_keywords>`
 

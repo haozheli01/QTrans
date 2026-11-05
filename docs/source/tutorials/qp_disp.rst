@@ -182,7 +182,7 @@ and integration meshes:
       SE_mode_resolved: True
       SE_mode_k_indices: [1]  # Example: choose the required path indices, starting at 1.
       SE_mode_bands: [56]     # Absolute initial band number; retain final bands 55-57.
-      SE_mode_energies_eV: null  # Save every E in SE_erange; optionally select grid points.
+      SE_mode_energies_eV: [-0.200, 0.0, 0.010]  # [min, max, step] in eV; null saves the full grid.
       SE_erange: [-0.200, 0.0, 0.005]
 
 The new option defaults to ``False``. It saves all branches and does not alter

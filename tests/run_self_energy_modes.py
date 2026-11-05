@@ -12,6 +12,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+import h5py
+
 from self_energy_modes_support import (
     ROOT, Fixture, _native, np, QTcts, arguments, assert_close, batch,
     error_metrics, expected, identity, new_output, reference, sample, save_json,
@@ -23,6 +25,7 @@ from qtrans.calculator.spectra.self_energy_modes import (
     check_mode_output, validate_mode_configuration, write_mode_output,
 )
 from qtrans.calculator.spectra.self_energy_qnu import QnuWriter
+from qtrans.config import load_configuration
 from qtrans.core.errors import InputParameterError
 
 
@@ -247,11 +250,36 @@ class ConfigurationTests(unittest.TestCase):
                 config['self-energy'][key] = value
                 with self.subTest(key=key, value=value), self.assertRaises(InputParameterError):
                     validate_mode_configuration(config)
-        for value in ([], ['0'], [float('nan')], [float('inf')], [True], [[0]], [1j], [complex(1, 0)]):
+        for value in ([], [0.], [0., 1.], [0., 1., .1, .2],
+                      ['0', 1., .1], [float('nan'), 1., .1], [0., float('inf'), .1],
+                      [0., 1., float('nan')], [0., 1., float('inf')],
+                      [True, 1., .1], [[0., 1., .1]], [0., 1., 1j],
+                      [0., 1., complex(1, 0)], [1., 0., .1], [0., 1., 0.],
+                      [0., 1., -.1], 'None'):
             config = valid_configuration()
             config['self-energy']['SE_mode_energies_eV'] = value
             with self.subTest(value=value), self.assertRaises(InputParameterError):
                 validate_mode_configuration(config)
+
+    def test_qnu_energy_range_yaml(self):
+        folder = new_output('selection_yaml_')
+        for name, token, expected in [('null', 'null', None),
+                                      ('range', '[-0.1, 0.1, 0.05]', [-.1, .1, .05]),
+                                      ('point', '[0.0, 0.0, 0.01]', [0., 0., .01]),
+                                      ('python_none', 'None', 'None')]:
+            path = folder / (name + '.yaml')
+            with path.open('x') as stream:
+                stream.write('self-energy:\n  SE_mode_energies_eV: ' + token + '\n')
+            value = load_configuration(path)['self-energy']['SE_mode_energies_eV']
+            self.assertEqual(value, expected)
+            config = valid_configuration()
+            config['self-energy']['SE_mode_energies_eV'] = value
+            with self.subTest(token=token):
+                if name == 'python_none':
+                    with self.assertRaises(InputParameterError):
+                        validate_mode_configuration(config)
+                else:
+                    self.assertTrue(validate_mode_configuration(config))
 
 
 class IntegrationTests(unittest.TestCase):
@@ -292,16 +320,37 @@ class IntegrationTests(unittest.TestCase):
         self.assertIsNone(self.fixture._electron_self_energy_modes)
         METRICS['qnu'] = verify_qnu_output(self.fixture)
 
-    def test_qnu_sparse_energy_selection_without_zero_on_grid(self):
+    def test_qnu_sparse_energy_range_without_zero_on_grid(self):
         self.fixture.SE_erange = np.array([-.0315, .0315, .001])
-        self.fixture.SE_mode_energies_eV = np.array([.0315, -.0315, -.0135]) * QTcts.HARTREEtoEV
+        self.fixture.SE_mode_energies_eV = np.array([-.0315, .0315, .021]) * QTcts.HARTREEtoEV
         self.run_calculation()
         write_mode_output(self.fixture)
         verify_qnu_output(self.fixture)
+        path = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu/rank_000000.h5'
+        with h5py.File(path, 'r') as stream:
+            np.testing.assert_array_equal(stream['energy_indices_in_full_grid_0based'][:],
+                                          [0, 21, 42, 63])
+            np.testing.assert_allclose(stream['energies_eV'][:],
+                                       np.array([-.0315, -.0105, .0105, .0315]) * QTcts.HARTREEtoEV,
+                                       rtol=0, atol=1e-12)
+            self.assertEqual(stream['sigma_qnu_weighted_eV'].shape[-1], 4)
+
+    def test_qnu_energy_range_single_point(self):
+        self.fixture.SE_mode_energies_eV = [0., 0., .01]
+        self.run_calculation()
+        write_mode_output(self.fixture)
+        verify_qnu_output(self.fixture)
+        path = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu/rank_000000.h5'
+        with h5py.File(path, 'r') as stream:
+            np.testing.assert_array_equal(stream['energy_indices_in_full_grid_0based'][:], [32])
+            np.testing.assert_allclose(stream['energies_eV'][:], [0.], rtol=0, atol=1e-12)
+            self.assertEqual(stream['sigma_qnu_weighted_eV'].shape[-1], 1)
 
     def test_qnu_selection_bounds_and_energy_matching(self):
         for key, value in [('SE_mode_k_indices', [5]), ('SE_mode_bands', [2]),
-                           ('SE_mode_energies_eV', [.123456]), ('SE_mode_energies_eV', [0., 0.])]:
+                           ('SE_mode_energies_eV', [1., 1.1, .1]),
+                           ('SE_mode_energies_eV', [-.1, .1, .1]),
+                           ('SE_mode_energies_eV', [0., .001, .0005])]:
             fixture = Fixture(new_output('invalid_selection_'))
             setattr(fixture, key, value)
             with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
