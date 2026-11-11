@@ -249,29 +249,60 @@ def save_json(path, data):
 
 
 def verify_qnu_output(fixture):
-    """Reassemble shards by global q ID and compare each record to NumPy."""
+    """Check shared metadata, exact energy slices, and independent qnu sums."""
     import h5py
     folder = Path(fixture.outdir) / 'self_energy/electron_self_energy_qnu'
     manifest = json.loads((folder / 'manifest.json').read_text())
-    assert manifest['complete'] and manifest['q_weight_applied']
-    assert manifest['q_coverage'] == 'full'
+    assert manifest['complete'] and manifest['schema_version'] == 2
+    assert manifest['common_file'] == 'Sigma_qnu_common.h5'
+    assert not list(folder.glob('rank_*.h5'))
     seen = []
     assembled = None
-    with np.load(folder.parent / 'electron_self_energy_modes.npz', allow_pickle=False) as saved:
+    with h5py.File(folder / manifest['common_file'], 'r') as common, \
+            np.load(folder.parent / 'electron_self_energy_modes.npz', allow_pickle=False) as saved:
+        assert common.attrs['complete'] and common.attrs['schema_version'] == 2
+        metadata = json.loads(common['metadata_json'][()])
+        assert metadata['q_weight_applied'] and metadata['q_coverage'] == 'full'
+        assert metadata['sigma_qnu_axes'] == ['state', 'q', 'phonon_branch']
+        assert metadata['shard_sigma_qnu_axes'] == ['state', 'q', 'phonon_branch', 'energy']
+        assert 'sigma_qnu_weighted_eV' not in common
+        np.testing.assert_array_equal(common['q_indices_global_0based'][:],
+                                      np.arange(len(fixture.qpoints)))
+        np.testing.assert_array_equal(common['qpoints_frac'][:], fixture.qpoints)
+        q_fields = ('qpoints_frac', 'q_weights', 'phonon_energies_eV', 'phonon_included_mask')
+        static_fields = ('state_k_indices_0based', 'state_bands_1based', 'state_kpoints_frac',
+                         'bare_energies_eV', 'energies_eV', 'energy_indices_in_full_grid_0based',
+                         'full_energies_eV', 'branches_1based', 'initial_state_mask_pre_sym',
+                         'symmetry_k_indices_0based', 'symmetry_bands_1based',
+                         'symmetry_bare_energies_eV', 'symmetry_initial_state_mask_pre_sym',
+                         'reciprocal_lattice_without_2pi_Bohr_inverse')
         for shard in manifest['shards']:
+            assert Path(shard['file']).parent == Path('by_q')
             with h5py.File(folder / shard['file'], 'r') as stream:
                 assert stream.attrs['complete']
-                assert json.loads(stream['metadata_json'][()].decode()) == manifest
+                shard_metadata = json.loads(stream['metadata_json'][()])
+                assert shard_metadata['reference_npz'] == '../../electron_self_energy_modes.npz'
+                assert shard_metadata['common_file'] == '../Sigma_qnu_common.h5'
+                for key in ('q_weight_applied', 'zero_reference', 'electronic_symmetrization',
+                            'branch_index_convention', 'energy_reference'):
+                    assert shard_metadata[key] == metadata[key]
                 ids = stream['q_indices_global_0based'][:]
                 seen.extend(ids.tolist())
                 k = stream['state_k_indices_0based'][:]
                 bands = stream['state_bands_1based'][:]
                 b = np.array([np.flatnonzero(fixture.bands_indices == band - 1)[0] for band in bands])
                 e = stream['energy_indices_in_full_grid_0based'][:]
-                actual = stream['sigma_qnu_weighted_eV'][:] / QTcts.HARTREEtoEV
+                values = stream['sigma_qnu_weighted_eV'][:]
+                actual = values / QTcts.HARTREEtoEV
                 if assembled is None:
                     assembled = np.zeros((len(k), len(fixture.qpoints), 6, len(e)), dtype=complex)
-                assembled[:, ids] = actual
+                assembled[:, ids] = values
+                for key in static_fields:
+                    np.testing.assert_array_equal(stream[key][()], common[key][()])
+                for key in q_fields:
+                    np.testing.assert_array_equal(stream[key][:], common[key][:][ids])
+                np.testing.assert_array_equal(stream['final_state_channel_count_pre_sym'][:],
+                    common['final_state_channel_count_pre_sym'][:][:, ids])
                 np.testing.assert_array_equal(stream['qpoints_frac'][:], fixture.qpoints[ids])
                 np.testing.assert_array_equal(stream['state_kpoints_frac'][:], fixture.kpoints[k])
                 for local, iq in enumerate(ids):
@@ -290,8 +321,32 @@ def verify_qnu_output(fixture):
                 total_reference = saved['sigma_total_eV'][k, b][..., e]
                 np.testing.assert_array_equal(stream['sigma_branch_reference_eV'][:], branch_reference)
                 np.testing.assert_array_equal(stream['sigma_total_reference_eV'][:], total_reference)
+        np.testing.assert_array_equal(common['sigma_branch_reference_eV'][:], branch_reference)
+        np.testing.assert_array_equal(common['sigma_total_reference_eV'][:], total_reference)
+        energy_files = manifest['energy_files']
+        assert len(energy_files) == len(e)
+        assert {entry['file'] for entry in energy_files} == {
+            entry.name for entry in folder.glob('Sigma_qnu_E_*.h5')}
+        for index, entry in enumerate(energy_files):
+            assert Path(entry['file']).parent == Path('.')
+            assert entry['energy_index_in_full_grid_0based'] == e[index]
+            assert entry['energy_eV'] == common['energies_eV'][index]
+            with h5py.File(folder / entry['file'], 'r') as energy_file:
+                assert set(energy_file) == {'sigma_qnu_weighted_eV', 'energy_eV',
+                                          'energy_index_in_full_grid_0based'}
+                assert energy_file.attrs['complete'] and energy_file.attrs['schema_version'] == 2
+                assert energy_file.attrs['common_file'] == manifest['common_file']
+                assert energy_file['energy_eV'].shape == ()
+                assert energy_file['energy_eV'][()] == entry['energy_eV']
+                assert energy_file['energy_index_in_full_grid_0based'].shape == ()
+                assert energy_file['energy_index_in_full_grid_0based'][()] == e[index]
+                dataset = energy_file['sigma_qnu_weighted_eV']
+                assert dataset.dtype == np.complex128
+                assert dataset.shape == assembled.shape[:-1]
+                assert dataset.chunks is None and dataset.compression is None
+                np.testing.assert_array_equal(dataset[:], assembled[..., index])
     assert sorted(seen) == list(range(len(fixture.qpoints)))
-    assert_close(assembled.sum(axis=1), branch_reference / QTcts.HARTREEtoEV)
-    assert_close(assembled.sum(axis=(1, 2)), total_reference / QTcts.HARTREEtoEV)
+    assert_close(assembled.sum(axis=1) / QTcts.HARTREEtoEV, branch_reference / QTcts.HARTREEtoEV)
+    assert_close(assembled.sum(axis=(1, 2)) / QTcts.HARTREEtoEV, total_reference / QTcts.HARTREEtoEV)
     assert assembled.imag.max() <= 1e-13
-    return manifest['qnu_sum_errors_eV']
+    return metadata['qnu_sum_errors_eV']

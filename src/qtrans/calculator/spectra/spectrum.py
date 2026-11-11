@@ -366,7 +366,8 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
                 output_bytes = (len(writer.state_k) * len(q_grid) * nbranches *
                                 len(writer.energy_indices) * 16)
                 log(f'Qnu complex self-energy output: {output_bytes / 1024**3:.3f} GiB '
-                    '(all ranks; excluding coordinates, masks, counts, and references).\n', rank=0)
+                    'in rank shards plus the same size in fixed-energy files '
+                    '(excluding shared data and references).\n', rank=0)
             kernel_statistics = {'rank': QTc_obj.rank, 'q_count': len(q_grid_local),
                                  'calls': 0, 'kernel_seconds': 0.0, 'threads': set(),
                                  'scratch_bytes_max': 0, 'mode_array_bytes': sigma_mode_local.nbytes}
@@ -377,6 +378,7 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
         with mode_collective_stage(QTc_obj, 'qnu output directory'):
             if QTc_obj.rank == 0:
                 qnu_output_path(QTc_obj).mkdir(parents=True, exist_ok=False)
+                (qnu_output_path(QTc_obj) / 'by_q').mkdir(exist_ok=False)
         with mode_collective_stage(QTc_obj, 'qnu shard creation'):
             writer.open()
 

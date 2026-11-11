@@ -1,5 +1,6 @@
-"""Selected-state qnu output, using independent serial HDF5 files per rank."""
+"""Selected-state qnu shards and fixed-energy output with shared metadata."""
 
+from contextlib import ExitStack
 from pathlib import Path
 import json
 from numbers import Real
@@ -9,6 +10,20 @@ import numpy as np
 
 from qtrans.core.constants import QTcts
 from qtrans.core.errors import InputParameterError
+
+
+_COMMON_FILE = 'Sigma_qnu_common.h5'
+_EXPORT_TILE_BYTES = 64 * 1024**2
+_ENERGY_FILES_PER_BATCH = 16
+_STATIC_FIELDS = (
+    'state_k_indices_0based', 'state_bands_1based', 'state_kpoints_frac',
+    'bare_energies_eV', 'energies_eV', 'energy_indices_in_full_grid_0based',
+    'full_energies_eV', 'branches_1based', 'initial_state_mask_pre_sym',
+    'symmetry_k_indices_0based', 'symmetry_bands_1based',
+    'symmetry_bare_energies_eV', 'symmetry_initial_state_mask_pre_sym',
+    'reciprocal_lattice_without_2pi_Bohr_inverse',
+)
+_Q_FIELDS = ('qpoints_frac', 'q_weights', 'phonon_energies_eV', 'phonon_included_mask')
 
 
 def qnu_output_path(calculator):
@@ -117,7 +132,7 @@ class QnuWriter:
     def open(self):
         if self.nq == 0:
             return
-        path = qnu_output_path(self.calculator) / f'rank_{self.calculator.rank:06d}.h5'
+        path = qnu_output_path(self.calculator) / 'by_q' / f'rank_{self.calculator.rank:06d}.h5'
         self.file = h5py.File(path, 'x')
         self.file.attrs['complete'] = False
         for name, value in self.static.items():
@@ -191,54 +206,247 @@ def verify_qnu_sums(writer, modes, total):
     return errors
 
 
+def _validate_shards(path, shards, context, payload):
+    """Validate identities and shared fields before creating derived files."""
+    k, band, energy = context['state_k'], context['state_band'], context['energy_indices']
+    symmetry_k = np.asarray(context['selection']['k_indices_1based']) - 1
+    expected = {
+        'state_k_indices_0based': k,
+        'state_bands_1based': payload['bands_1based'][band],
+        'state_kpoints_frac': payload['kpoints_frac'][k],
+        'bare_energies_eV': payload['bare_energies_eV'][k, band],
+        'energies_eV': payload['energies_eV'][energy],
+        'energy_indices_in_full_grid_0based': energy,
+        'full_energies_eV': payload['energies_eV'],
+        'branches_1based': payload['branches_1based'],
+        'initial_state_mask_pre_sym': payload['initial_state_mask'][k, band],
+        'symmetry_k_indices_0based': symmetry_k,
+        'symmetry_bands_1based': payload['bands_1based'],
+        'symmetry_bare_energies_eV': payload['bare_energies_eV'][symmetry_k],
+        'symmetry_initial_state_mask_pre_sym': payload['initial_state_mask'][symmetry_k],
+    }
+    seen = np.zeros(context['q_count'], dtype=bool)
+    static, q_layouts = None, None
+    nstate, nbranch, nenergy = len(k), len(payload['branches_1based']), len(energy)
+    for shard in shards:
+        with h5py.File(path / shard['file'], 'r') as stream:
+            ids = stream['q_indices_global_0based'][:]
+            count = shard['q_count']
+            if (not stream.attrs.get('complete', False) or ids.shape != (count,) or
+                    ids.dtype != np.dtype('int64') or np.any(ids < 0) or
+                    np.any(ids >= len(seen)) or len(np.unique(ids)) != len(ids) or
+                    seen[ids].any()):
+                raise RuntimeError('Invalid or duplicate global q coverage.')
+            seen[ids] = True
+            values = {name: stream[name][()] for name in _STATIC_FIELDS}
+            if static is None:
+                static = values
+                q_layouts = {name: (stream[name].shape[1:], stream[name].dtype)
+                             for name in _Q_FIELDS}
+            for name, value in values.items():
+                reference = expected.get(name, static[name])
+                if (value.dtype != static[name].dtype or not np.isfinite(value).all() or
+                        not np.array_equal(value, reference)):
+                    raise RuntimeError(f'Inconsistent qnu shared field {name} in {shard["file"]}.')
+            shapes = {'qpoints_frac': (count, 3), 'q_weights': (count,),
+                      'phonon_energies_eV': (count, nbranch),
+                      'phonon_included_mask': (count, nbranch),
+                      'sigma_qnu_weighted_eV': (nstate, count, nbranch, nenergy),
+                      'final_state_channel_count_pre_sym': (nstate, count, nbranch)}
+            for name, shape in shapes.items():
+                if stream[name].shape != shape:
+                    raise RuntimeError(f'Invalid qnu shape for {name} in {shard["file"]}.')
+            for name in _Q_FIELDS:
+                kind = 'b' if name == 'phonon_included_mask' else 'f'
+                if stream[name].dtype != q_layouts[name][1] or stream[name].dtype.kind != kind:
+                    raise RuntimeError(f'Inconsistent qnu dtype for {name}.')
+            if (stream['sigma_qnu_weighted_eV'].dtype != np.dtype('complex128') or
+                    stream['final_state_channel_count_pre_sym'].dtype != np.dtype('int64')):
+                raise RuntimeError('Invalid qnu self-energy or channel-count dtype.')
+    if not shards or not seen.all():
+        raise RuntimeError('Missing global q indices.')
+    return static, q_layouts
+
+
+def _q_tile_size(nbranch, nenergy=1):
+    # Leave room for the reordered copy as well as the input tile.
+    return max(1, _EXPORT_TILE_BYTES // max(32 * nbranch * nenergy, 1))
+
+
+def _ordered_q_indices(ids):
+    """h5py requires sorted fancy indices; contiguous runs can use a slice."""
+    order = np.argsort(ids)
+    ordered = ids[order]
+    if ordered[-1] - ordered[0] + 1 == len(ordered):
+        return order, slice(int(ordered[0]), int(ordered[-1]) + 1)
+    return order, ordered
+
+
+def _copy_common_q_data(source, common):
+    nstate, nq, nbranch = source['final_state_channel_count_pre_sym'].shape
+    tile_q = _q_tile_size(nbranch)
+    for start in range(0, nq, tile_q):
+        stop = min(start + tile_q, nq)
+        ids = source['q_indices_global_0based'][start:stop]
+        order, target = _ordered_q_indices(ids)
+        common['q_indices_global_0based'][target] = ids[order]
+        for name in _Q_FIELDS:
+            values = source[name][start:stop]
+            if not np.isfinite(values).all():
+                raise RuntimeError(f'Nonfinite qnu shared field {name}.')
+            common[name][target] = values[order]
+        for state in range(nstate):
+            values = source['final_state_channel_count_pre_sym'][state, start:stop]
+            if np.any(values < 0):
+                raise RuntimeError('Negative qnu final-state channel count.')
+            common['final_state_channel_count_pre_sym'][state, target] = values[order]
+
+
+def _verify_energy_output(stream, common, energy_position):
+    """Read back the exported array and compare against independent references."""
+    sigma = stream['sigma_qnu_weighted_eV']
+    nstate, nq, nbranch = sigma.shape
+    tile_q = _q_tile_size(nbranch)
+    errors = {name: {f'{metric}_{part}': 0.0 for part in ('real', 'imag')
+                    for metric in ('max_abs', 'max_relative')}
+              for name in ('branch', 'total')}
+    for state in range(nstate):
+        branch_sum = np.zeros(nbranch, dtype=np.complex128)
+        for start in range(0, nq, tile_q):
+            values = sigma[state, start:start + tile_q]
+            if not np.isfinite(values).all():
+                raise RuntimeError('Nonfinite fixed-energy qnu self-energy.')
+            branch_sum += values.sum(axis=0)
+        references = (
+            ('branch', branch_sum, common['sigma_branch_reference_eV'][state, :, energy_position]),
+            ('total', branch_sum.sum(), common['sigma_total_reference_eV'][state, energy_position]),
+        )
+        for name, actual, reference in references:
+            for part in ('real', 'imag'):
+                a, b = getattr(actual, part), getattr(reference, part)
+                delta = np.abs(a - b)
+                if (not np.isfinite(a).all() or not np.isfinite(b).all() or
+                        np.any(delta > 1e-10 + 1e-8 * np.abs(b))):
+                    raise RuntimeError(f'Fixed-energy qnu {name} {part} sum differs from reference.')
+                for metric, value in (
+                        ('max_abs', float(np.max(delta, initial=0))),
+                        ('max_relative', float(np.max(delta / np.maximum(np.abs(b), 1e-12), initial=0)))):
+                    key = f'{metric}_{part}'
+                    errors[name][key] = max(errors[name][key], value)
+    errors.update(atol_eV=1e-10, rtol=1e-8, relative_scale_floor_eV=1e-12)
+    return errors
+
+
+def _write_energy_outputs(path, shards, common, energy_files):
+    """Copy one bounded group of energies at a time; no full-q MPI gather."""
+    nstate = len(common['state_k_indices_0based'])
+    nq = len(common['q_indices_global_0based'])
+    nbranch = len(common['branches_1based'])
+    errors = []
+    for first in range(0, len(energy_files), _ENERGY_FILES_PER_BATCH):
+        batch = energy_files[first:first + _ENERGY_FILES_PER_BATCH]
+        tile_q = _q_tile_size(nbranch, len(batch))
+        with ExitStack() as stack:
+            outputs = []
+            for item in batch:
+                stream = stack.enter_context(h5py.File(path / item['file'], 'x'))
+                stream.attrs.update(complete=False, schema_version=2, common_file=_COMMON_FILE)
+                stream.create_dataset('energy_eV', data=item['energy_eV'])
+                stream.create_dataset('energy_index_in_full_grid_0based',
+                                      data=np.int64(item['energy_index_in_full_grid_0based']))
+                stream.create_dataset('sigma_qnu_weighted_eV',
+                                      shape=(nstate, nq, nbranch), dtype=np.complex128)
+                outputs.append(stream)
+            for shard in shards:
+                with h5py.File(path / shard['file'], 'r') as source:
+                    for start in range(0, shard['q_count'], tile_q):
+                        stop = min(start + tile_q, shard['q_count'])
+                        ids = source['q_indices_global_0based'][start:stop]
+                        order, target = _ordered_q_indices(ids)
+                        for state in range(nstate):
+                            values = source['sigma_qnu_weighted_eV'][
+                                state, start:stop, :, first:first + len(batch)]
+                            for offset, stream in enumerate(outputs):
+                                stream['sigma_qnu_weighted_eV'][state, target] = values[order, :, offset]
+            for offset, stream in enumerate(outputs):
+                stream.flush()
+                errors.append(_verify_energy_output(stream, common, first + offset))
+                stream.attrs['complete'] = True
+    return errors
+
+
 def write_manifest(calculator, payload):
-    """Root publishes completion only after all shards and the old NPZ succeed."""
+    """Root publishes completion only after shards, common data and energy files succeed."""
     from .self_energy_modes import _json_text
 
     context = calculator._electron_self_energy_qnu
     path = qnu_output_path(calculator)
-    seen = np.zeros(context['q_count'], dtype=bool)
-    shards = []
-    for rank, count in enumerate(context['rank_q_counts']):
-        if count == 0:
-            continue
-        name = f'rank_{rank:06d}.h5'
-        with h5py.File(path / name, 'r') as stream:
-            ids = stream['q_indices_global_0based'][:]
-            if (not stream.attrs['complete'] or len(ids) != count or
-                    np.any(ids < 0) or np.any(ids >= len(seen)) or
-                    len(np.unique(ids)) != len(ids) or seen[ids].any()):
-                raise RuntimeError('Invalid or duplicate global q coverage.')
-            seen[ids] = True
-        shards.append({'rank': rank, 'file': name, 'q_count': count})
-    if not seen.all():
-        raise RuntimeError('Missing global q indices.')
+    shards = [{'rank': rank, 'file': f'by_q/rank_{rank:06d}.h5', 'q_count': count}
+              for rank, count in enumerate(context['rank_q_counts']) if count]
+    static, q_layouts = _validate_shards(path, shards, context, payload)
+    energy_files = []
+    for energy, index in zip(static['energies_eV'], static['energy_indices_in_full_grid_0based']):
+        label = f'{energy:.6f}'
+        if label == '-0.000000':
+            label = '0.000000'
+        energy_files.append({'file': f'Sigma_qnu_E_{label}eV_i{index:06d}.h5',
+                             'energy_eV': float(energy),
+                             'energy_index_in_full_grid_0based': int(index)})
+    # Check all target paths before writing anything; exclusive creation also
+    # protects against a file appearing after this preflight.
+    for name in [_COMMON_FILE, 'manifest.json'] + [item['file'] for item in energy_files]:
+        target = path / name
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(f'{target} already exists; use a new output directory.')
     metadata = json.loads(str(payload['metadata_json']))
-    metadata.update(schema_version=1, complete=True, q_coverage='full',
-                    sigma_qnu_axes=['state', 'q', 'phonon_branch', 'energy'],
-                    q_weight_applied=True,
+    metadata.update(schema_version=2, complete=True, q_coverage='full',
+                    sigma_qnu_axes=['state', 'q', 'phonon_branch'],
+                    shard_sigma_qnu_axes=['state', 'q', 'phonon_branch', 'energy'],
+                    global_q_order='ascending_global_index', q_weight_applied=True,
                     zero_reference='subtract_Re_s_at_E_zero_per_qnu',
                     electronic_symmetrization='post', summed_axes=['final_electron_band'],
                     coordinate_convention='row_fractional_vectors @ reciprocal_lattice; no_2pi',
                     channel_count_convention='pre_sym; zero for excluded initial states',
-                    reference_npz='../electron_self_energy_modes.npz', shards=shards,
+                    reference_npz='../electron_self_energy_modes.npz',
                     rank_q_counts=context['rank_q_counts'],
-                    qnu_sum_errors_eV=context['errors'],
-                    selection=context['selection'],
+                    qnu_sum_errors_eV=context['errors'], selection=context['selection'],
                     original_configuration=getattr(calculator, '_self_energy_modes_input', None))
     metadata.update(q_weight_sum_full=metadata['q_weight_sum'],
                     q_grid_kind='full_BZ', q_generation='Monkhorst_Pack',
                     retarded_imaginary_sign='nonpositive',
                     electronic_average_algorithm='original_self_energy_symmetrize_in_band_order')
-    # Store the same conventions in each shard as a JSON string dataset.
-    for shard in shards:
-        with h5py.File(path / shard['file'], 'r+') as stream:
-            stream.create_dataset('metadata_json', data=_json_text(metadata),
-                                  dtype=h5py.string_dtype('utf-8'))
-            k, band, energy = context['state_k'], context['state_band'], context['energy_indices']
-            stream.create_dataset('sigma_branch_reference_eV',
-                                  data=payload['sigma_mode_eV'][k, band][..., energy])
-            stream.create_dataset('sigma_total_reference_eV',
-                                  data=payload['sigma_total_eV'][k, band][..., energy])
+    k, band, energy = context['state_k'], context['state_band'], context['energy_indices']
+    references = {'sigma_branch_reference_eV': payload['sigma_mode_eV'][k, band][..., energy],
+                  'sigma_total_reference_eV': payload['sigma_total_eV'][k, band][..., energy]}
+    shard_metadata = dict(metadata, sigma_qnu_axes=metadata['shard_sigma_qnu_axes'],
+                          global_q_order='owned_rank_order',
+                          reference_npz='../../electron_self_energy_modes.npz',
+                          common_file='../' + _COMMON_FILE)
+    with h5py.File(path / _COMMON_FILE, 'x') as common:
+        common.attrs.update(complete=False, schema_version=2)
+        for name, value in {**static, **references}.items():
+            common.create_dataset(name, data=value)
+        nq, nstate, nbranch = context['q_count'], len(k), len(static['branches_1based'])
+        common.create_dataset('q_indices_global_0based', shape=(nq,), dtype=np.int64)
+        for name, (tail, dtype) in q_layouts.items():
+            common.create_dataset(name, shape=(nq,) + tail, dtype=dtype)
+        common.create_dataset('final_state_channel_count_pre_sym',
+                              shape=(nstate, nq, nbranch), dtype=np.int64)
+        for shard in shards:
+            with h5py.File(path / shard['file'], 'r+') as source:
+                # Keep the original per-rank fields for shard readers.
+                source.create_dataset('metadata_json', data=_json_text(shard_metadata),
+                                      dtype=h5py.string_dtype('utf-8'))
+                for name, value in references.items():
+                    source.create_dataset(name, data=value)
+                _copy_common_q_data(source, common)
+        metadata['energy_output_sum_errors_eV'] = _write_energy_outputs(
+            path, shards, common, energy_files)
+        common.create_dataset('metadata_json', data=_json_text(metadata),
+                              dtype=h5py.string_dtype('utf-8'))
+        common.attrs['complete'] = True
+    manifest = {'schema_version': 2, 'complete': True, 'common_file': _COMMON_FILE,
+                'q_coverage': 'full', 'q_point_count': context['q_count'],
+                'shards': shards, 'energy_files': energy_files}
     with (path / 'manifest.json').open('x', encoding='utf-8') as stream:
-        stream.write(_json_text(metadata) + '\n')
+        stream.write(_json_text(manifest) + '\n')

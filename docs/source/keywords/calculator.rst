@@ -1398,7 +1398,7 @@ self-energy block
    :default: False
    :block: self-energy
 
-    Added 2026-10-23. Save the complex electron self-energy contribution from
+    Save the complex electron self-energy contribution from
     every phonon branch in ``<outdir>/self_energy/electron_self_energy_modes.npz``.
     This option is independent of ``transport.mode_resolved``.
 
@@ -1410,9 +1410,13 @@ self-energy block
 
     All ``3 * natoms`` branches are saved after the q sum and electronic
     degeneracy average. Existing total self-energy and spectrum formats are
-    preserved.  Also save full q/branch contributions for
-    selected electronic states in per-rank HDF5 files under
-    ``<outdir>/self_energy/electron_self_energy_qnu/``. Explicit
+    preserved. Also save full q/branch contributions for selected electronic
+    states. The code writes one ``Sigma_qnu_E_*.h5`` per selected energy directly under
+    ``<outdir>/self_energy/electron_self_energy_qnu/``. Shared coordinates,
+    frequencies, state identities, masks, references, and metadata are stored
+    once for these energy files in ``Sigma_qnu_common.h5``. Original per-rank
+    HDF5 shards are retained in the ``by_q/`` subdirectory. This output is
+    automatic; no additional option is required. Explicit
     ``SE_mode_k_indices`` and ``SE_mode_bands`` are required when enabled;
     existing enabled inputs must add these selections. Both the NPZ and qnu
     directory are created exclusively; use a new output directory for each
@@ -1466,7 +1470,10 @@ self-energy block
     duplicate grid selections and off-grid energies are rejected.
     No interpolation is performed. This range selects only the qnu HDF5
     output; the full calculation grid still controls final-state filtering
-    and the original NPZ.
+    and the original NPZ. Each selected energy produces exactly one
+    ``Sigma_qnu_E_*.h5``, containing all selected states and all q points.
+    Its filename includes the energy rounded to six decimal places and the
+    full-grid 0-based index; the stored energy retains full precision.
 
 :ref:`Back to top <cal_title_keywords>`
 

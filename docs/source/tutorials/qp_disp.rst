@@ -291,26 +291,63 @@ the next k. Input order is retained. Indices in input are 1-based; saved
 path and energy-grid indices are 0-based, while absolute band and branch
 numbers remain 1-based.
 
-Each rank writes its owned q points to
-``self_energy/electron_self_energy_qnu/rank_RRRRRR.h5`` using serial HDF5;
-parallel HDF5 is not required. Ranks with no q points write no shard. The
-``manifest.json`` in that directory lists the shards and their q counts.
-It is published only after local integration, independent sum checks,
-global q coverage checks, the original NPZ, and shard metadata all succeed.
-Treat a missing manifest as incomplete output, even if individual shards
-have ``complete`` attributes. Failed files are retained; retry in a new
-output directory.
+The option ``SE_mode_resolved`` automatically writes one file per selected energy and a shared data file,
+while retaining the rank shards under ``by_q/``. For example,
+``SE_mode_energies_eV: [-0.090, -0.060, 0.005]`` with a matching full grid
+produces seven energy files:
 
-.. list-table:: HDF5 fields
+.. code-block:: text
+
+    self_energy/electron_self_energy_qnu/
+        manifest.json
+        Sigma_qnu_common.h5
+        Sigma_qnu_E_-0.090000eV_i000044.h5
+        Sigma_qnu_E_-0.085000eV_i000046.h5
+        ...
+        Sigma_qnu_E_-0.060000eV_i000056.h5
+        by_q/
+            rank_000000.h5
+            rank_000001.h5
+            ...
+
+The example indices assume ``SE_erange: [-0.200, 0.0, 0.0025]``. The filename
+contains E in eV rounded to six decimal places and the full-grid 0-based
+index, which prevents collisions between energies with the same rounded
+value. The actual E is stored at full precision. Multiple selected k points
+or bands share the state axis in each energy file; they do not increase the
+number of energy files. Even a single state retains that axis.
+
+.. list-table:: Fixed-energy HDF5 fields
+   :header-rows: 1
+   :widths: 35 25 40
+
+   * - Field
+     - Shape / dtype
+     - Meaning
+   * - ``sigma_qnu_weighted_eV``
+     - ``(Nstate, Nq, 3Nat)``, complex128
+     - Contributions at one E, ordered by ascending global q index.
+   * - ``energy_eV``
+     - Scalar, float64
+     - Actual E relative to the same Fermi energy.
+   * - ``energy_index_in_full_grid_0based``
+     - Scalar, integer
+     - Index of this E in the full calculation grid.
+
+These files have only small additional attributes: ``schema_version``,
+``complete``, and ``common_file="Sigma_qnu_common.h5"``. Coordinates,
+frequencies, masks, state tables, reference arrays, and full JSON metadata
+are not repeated in each energy file. Read the corresponding shared file
+alongside the energy file. The reference is an explicit relative filename,
+not an HDF5 external link.
+
+.. list-table:: Shared fields in ``Sigma_qnu_common.h5``
    :header-rows: 1
    :widths: 35 25 40
 
    * - Field
      - Shape
      - Meaning
-   * - ``sigma_qnu_weighted_eV``
-     - ``(Nstate, Nq_local, 3Nat, NE_saved)``, complex128
-     - Final-band summed, weighted, zero-referenced, electronically averaged contribution.
    * - ``state_k_indices_0based``, ``state_bands_1based``
      - ``(Nstate,)``
      - Original path and absolute initial band identities.
@@ -321,10 +358,10 @@ output directory.
      - ``(NE_saved,)``, ``(NE_saved,)``, ``(NE_full,)``
      - Output energies and their mapping to the unchanged calculation grid.
    * - ``q_indices_global_0based``, ``qpoints_frac``, ``q_weights``
-     - ``(Nq_local,)``, ``(Nq_local, 3)``, ``(Nq_local,)``
-     - Global q identities, original fractional coordinates and actual integration weights.
+     - ``(Nq,)``, ``(Nq, 3)``, ``(Nq,)``
+     - Global q identities in ascending order, original fractional coordinates and actual integration weights.
    * - ``phonon_energies_eV``, ``phonon_included_mask``
-     - ``(Nq_local, 3Nat)``
+     - ``(Nq, 3Nat)``
      - Frequencies as energies and the original frequency-cutoff mask.
    * - ``branches_1based``
      - ``(3Nat,)``
@@ -333,11 +370,11 @@ output directory.
      - ``(Nstate,)``
      - Coverage before electronic averaging; do not multiply it into saved self-energies.
    * - ``final_state_channel_count_pre_sym``
-     - ``(Nstate, Nq_local, 3Nat)``, int64
+     - ``(Nstate, Nq, 3Nat)``, int64
      - Number of retained final bands before electronic averaging; zero for excluded initial states.
    * - ``sigma_branch_reference_eV``, ``sigma_total_reference_eV``
      - ``(Nstate, 3Nat, NE_saved)``, ``(Nstate, NE_saved)``
-     - Independent full-q results at the same states and energies, repeated in each shard.
+     - Independent full-q results at all selected states and energies, for checking energy files or shards.
    * - ``symmetry_k_indices_0based``, ``symmetry_bands_1based``, ``symmetry_bare_energies_eV``, ``symmetry_initial_state_mask_pre_sym``
      - Selected k, all configured bands and their bare energies / masks
      - Reconstruct the original electronic averaging, including overlapping averaging sets.
@@ -346,7 +383,43 @@ output directory.
      - Internal Cartesian coordinates are row fractional vectors multiplied by this matrix, without 2 pi.
    * - ``metadata_json``
      - UTF-8 string scalar
-     - Manifest content, original configuration, code identity, physical conventions and measured sum errors.
+     - Original configuration, code identity, physical conventions, axis definitions and measured sum errors.
+
+The shared file has ``schema_version`` and ``complete`` attributes. It does
+not contain another copy of ``sigma_qnu_weighted_eV``. Its JSON metadata
+records ``sigma_qnu_axes=["state", "q", "phonon_branch"]`` for the energy
+files and ``shard_sigma_qnu_axes=["state", "q", "phonon_branch", "energy"]``
+for the shards. ``global_q_order="ascending_global_index"`` describes the
+shared and fixed-energy arrays. ``energy_output_sum_errors_eV`` records the
+read-back sum checks for each energy file, in the order of ``energies_eV``.
+
+Each nonempty rank writes its owned q points to
+``self_energy/electron_self_energy_qnu/by_q/rank_RRRRRR.h5`` using serial
+HDF5; parallel HDF5 is not required. Ranks with no q points write no shard.
+The shard fields are retained: their ``sigma_qnu_weighted_eV`` has shape
+``(Nstate, Nq_local, 3Nat, NE_saved)``, and other q-dependent fields use
+``Nq_local``. They also retain the state/energy tables, independent references,
+and JSON metadata. References inside a shard are relative to ``by_q/``;
+for example, ``reference_npz`` is
+``../../electron_self_energy_modes.npz`` and ``common_file`` is
+``../Sigma_qnu_common.h5``. Shard metadata uses
+``global_q_order="owned_rank_order"`` and the four-dimensional
+``sigma_qnu_axes``.
+
+The root ``manifest.json`` is a completion index containing the schema
+version, ``complete``, ``q_coverage``, ``q_point_count``, ``common_file``,
+``shards`` with relative paths and q
+counts, and ``energy_files`` with relative paths, actual E values and full-grid
+indices. Paths in the manifest are relative to the qnu root directory. Full
+physical metadata is read from the shared HDF5 file; a shard's
+``metadata_json`` is no longer identical to the manifest.
+
+The manifest is published only after local integration, independent sum
+checks, global q coverage checks, the original NPZ, all shards, the shared
+file, and all energy files succeed. Treat a missing manifest as incomplete
+output, even if individual files have ``complete`` attributes. Files are
+created exclusively. Failed files are retained; retry in a new output
+directory. Existing output directories are not migrated automatically.
 
 The saved complex contribution is
 
@@ -364,13 +437,13 @@ The complete original energy window controls channel filtering even when
 only a few energies are saved. Full-q contributions sum to the independent
 branch reference, and summing branches also recovers the total reference.
 The runtime checks real and imaginary parts separately with ``atol=1e-10 eV``
-and ``rtol=1e-8``. The manifest records absolute errors and relative errors
+and ``rtol=1e-8``. The shared metadata records absolute errors and relative errors
 with a ``1e-12 eV`` scale floor. Channel counts describe selection before
 averaging; a zero count may coexist with a nonzero averaged contribution.
 
-For ``q_split_mode: hash-cyclic``, local order is not global q order. Use
-``q_indices_global_0based`` when assembling a map; never concatenate shards
-and assume grid order. To verify sums without loading the entire output:
+Read one energy file together with the shared file as follows. The slice
+``sigma[state_index, q_index, branch_index]`` uses the identities recorded in
+the shared file; no additional sorting or weighting is required:
 
 .. code-block:: python
 
@@ -381,29 +454,61 @@ and assume grid order. To verify sums without loading the entire output:
 
     folder = Path("new_mode_run/self_energy/electron_self_energy_qnu")
     manifest = json.loads((folder / "manifest.json").read_text())
-    assert manifest["complete"]
-    branch_sum = None
+    assert manifest["complete"] and manifest["schema_version"] == 2
+    entry = manifest["energy_files"][0]
+    with h5py.File(folder / entry["file"], "r") as data:
+        assert data.attrs["complete"]
+        with h5py.File(folder / data.attrs["common_file"], "r") as common:
+            assert common.attrs["complete"]
+            metadata = json.loads(common["metadata_json"][()])
+            energy_eV = float(data["energy_eV"][()])
+            sigma = data["sigma_qnu_weighted_eV"][0]  # First selected state: (Nq, 3Nat).
+            qpoints = common["qpoints_frac"][:]
+            phonon_energies_eV = common["phonon_energies_eV"][:]
+
+For ``q_split_mode: hash-cyclic``, shard-local order is not global q order.
+When assembling a map from shards, use ``q_indices_global_0based``; never
+concatenate shards and assume grid order. The energy files and shared file
+are already ordered by that index. To verify shard sums without loading the
+entire qnu output:
+
+.. code-block:: python
+
+    with h5py.File(folder / manifest["common_file"], "r") as common:
+        assert common.attrs["complete"]
+        metadata = json.loads(common["metadata_json"][()])
+        branch_ref = common["sigma_branch_reference_eV"][:]
+        total_ref = common["sigma_total_reference_eV"][:]
+    branch_sum = np.zeros_like(branch_ref)
     for shard in manifest["shards"]:
         with h5py.File(folder / shard["file"], "r") as data:
+            assert data.attrs["complete"]
             sigma = data["sigma_qnu_weighted_eV"]
-            if branch_sum is None:
-                branch_sum = np.zeros((sigma.shape[0], sigma.shape[2], sigma.shape[3]), complex)
-                branch_ref = data["sigma_branch_reference_eV"][:]
-                total_ref = data["sigma_total_reference_eV"][:]
             for start in range(0, sigma.shape[1], 128):
                 branch_sum += sigma[:, start:start + 128].sum(axis=1)
     for actual, target in ((branch_sum, branch_ref), (branch_sum.sum(axis=1), total_ref)):
         np.testing.assert_allclose(actual.real, target.real, atol=1e-10, rtol=1e-8)
         np.testing.assert_allclose(actual.imag, target.imag, atol=1e-10, rtol=1e-8)
 
-The uncompressed complex data requires
+The uncompressed complex data in either the shards or all energy files requires
 ``16 * Nstate * Nq * (3 * Nat) * NE_saved`` bytes, plus coordinates, masks,
 counts and references. With the supplied ``q_size: [64,64,83]`` and 41 energy
 points, ``Nq=339968``; assuming 36 branches, one electronic state needs about
 7.48 GiB for complex data alone (all 301 k and three bands would need about
 6.59 TiB). Select a few states, and optionally E points, before production.
+Both copies are retained, so their combined complex-data size is twice this
+estimate, plus shard auxiliary fields and the shared file. The shared arrays
+are stored once for all energy files, rather than repeated for every E.
+For one state, 43,008 q points, 36 branches and seven energies, the new energy
+files contain about 165.4 MiB of complex data, while the shared arrays add
+about 26.7 MiB, excluding small headers and metadata.
+
 The single-q buffer retains all configured initial bands only at selected k,
-and writes bounded q tiles; no full global q self-energy array is allocated.
+and writes bounded q tiles. Rank 0 assembles the shared file and processes
+at most 16 energy files per batch with a roughly 64 MiB copy buffer. Outputs
+use fixed-size, uncompressed datasets. No full global q self-energy array or
+new MPI gather is needed. This final I/O step does not evaluate EPC or the
+self-energy again.
 
 Developer validation
 ^^^^^^^^^^^^^^^^^^^^

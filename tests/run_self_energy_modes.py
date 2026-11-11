@@ -20,7 +20,7 @@ from self_energy_modes_support import (
     valid_configuration, verify_qnu_output,
 )
 from qtrans.calculator.config import _ConfigMixin
-from qtrans.calculator.spectra import spectrum
+from qtrans.calculator.spectra import spectrum, self_energy_qnu
 from qtrans.calculator.spectra.self_energy_modes import (
     check_mode_output, validate_mode_configuration, write_mode_output,
 )
@@ -326,7 +326,7 @@ class IntegrationTests(unittest.TestCase):
         self.run_calculation()
         write_mode_output(self.fixture)
         verify_qnu_output(self.fixture)
-        path = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu/rank_000000.h5'
+        path = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu/by_q/rank_000000.h5'
         with h5py.File(path, 'r') as stream:
             np.testing.assert_array_equal(stream['energy_indices_in_full_grid_0based'][:],
                                           [0, 21, 42, 63])
@@ -336,15 +336,44 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(stream['sigma_qnu_weighted_eV'].shape[-1], 4)
 
     def test_qnu_energy_range_single_point(self):
+        self.fixture.SE_mode_k_indices = [2]
+        self.fixture.SE_mode_bands = [1]
         self.fixture.SE_mode_energies_eV = [0., 0., .01]
         self.run_calculation()
         write_mode_output(self.fixture)
         verify_qnu_output(self.fixture)
-        path = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu/rank_000000.h5'
+        path = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu/by_q/rank_000000.h5'
         with h5py.File(path, 'r') as stream:
             np.testing.assert_array_equal(stream['energy_indices_in_full_grid_0based'][:], [32])
             np.testing.assert_allclose(stream['energies_eV'][:], [0.], rtol=0, atol=1e-12)
             self.assertEqual(stream['sigma_qnu_weighted_eV'].shape[-1], 1)
+
+    def test_seven_energy_files_with_small_tiles_and_batches(self):
+        self.fixture.SE_mode_energies_eV = np.array([-.003, .003, .001]) * QTcts.HARTREEtoEV
+        self.run_calculation()
+        with patch.object(self_energy_qnu, '_EXPORT_TILE_BYTES', 128), \
+                patch.object(self_energy_qnu, '_ENERGY_FILES_PER_BATCH', 2):
+            write_mode_output(self.fixture)
+        verify_qnu_output(self.fixture)
+        folder = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu'
+        manifest = json.loads((folder / 'manifest.json').read_text())
+        self.assertEqual(len(manifest['energy_files']), 7)
+        self.assertEqual([entry['energy_index_in_full_grid_0based']
+                          for entry in manifest['energy_files']], list(range(29, 36)))
+
+    def test_close_energies_keep_unique_names_and_exact_values(self):
+        # All three display as zero at six decimal places; grid IDs must distinguish them.
+        self.fixture.SE_erange = np.array([-1e-10, 1e-10, 1e-10])
+        self.run_calculation()
+        write_mode_output(self.fixture)
+        verify_qnu_output(self.fixture)
+        folder = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu'
+        manifest = json.loads((folder / 'manifest.json').read_text())
+        names = [entry['file'] for entry in manifest['energy_files']]
+        self.assertEqual(len(set(names)), 3)
+        self.assertTrue(all(name.startswith('Sigma_qnu_E_0.000000eV_i') for name in names))
+        self.assertLess(manifest['energy_files'][0]['energy_eV'], 0)
+        self.assertGreater(manifest['energy_files'][-1]['energy_eV'], 0)
 
     def test_qnu_selection_bounds_and_energy_matching(self):
         for key, value in [('SE_mode_k_indices', [5]), ('SE_mode_bands', [2]),
@@ -379,7 +408,7 @@ class IntegrationTests(unittest.TestCase):
         writer = QnuWriter(self.fixture, self.fixture.kpoints, self.fixture.qpoints,
                            np.arange(2), self.fixture.weight_q,
                            np.ones((2, 6)) * .01, data['energy'], bare, data['inside'])
-        (Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu').mkdir(parents=True)
+        (Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu/by_q').mkdir(parents=True)
         writer.open()
         try:
             writer.buffer[:] = np.array([2, 4, 10])[None, :, None, None]
@@ -403,11 +432,143 @@ class IntegrationTests(unittest.TestCase):
         import h5py
         self.run_calculation()
         path = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu'
-        with h5py.File(path / 'rank_000000.h5', 'r+') as stream:
+        with h5py.File(path / 'by_q/rank_000000.h5', 'r+') as stream:
             stream['q_indices_global_0based'][1] = 0
         with self.assertRaisesRegex(RuntimeError, 'duplicate global q'):
             write_mode_output(self.fixture)
         self.assertFalse((path / 'manifest.json').exists())
+
+    def split_pending_shards(self, groups=((1,), (0,))):
+        """Reshard generated fixture data in reverse q order without changing source files."""
+        source = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu/by_q/rank_000000.h5'
+        self.fixture.outdir = str(new_output('resharded_'))
+        destination = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu/by_q'
+        destination.mkdir(parents=True)
+        q_fields = {'q_indices_global_0based', 'qpoints_frac', 'q_weights',
+                    'phonon_energies_eV', 'phonon_included_mask'}
+        state_q_fields = {'sigma_qnu_weighted_eV', 'final_state_channel_count_pre_sym'}
+        with h5py.File(source, 'r') as old:
+            for rank, ids in enumerate(groups):
+                with h5py.File(destination / f'rank_{rank:06d}.h5', 'x') as shard:
+                    shard.attrs['complete'] = True
+                    for name, dataset in old.items():
+                        if name in q_fields:
+                            data = np.take(dataset[:], ids, axis=0)
+                        elif name in state_q_fields:
+                            data = np.take(dataset[:], ids, axis=1)
+                        else:
+                            data = dataset[()]
+                        shard.create_dataset(name, data=data)
+        self.fixture._electron_self_energy_qnu['rank_q_counts'] = [len(ids) for ids in groups]
+        return destination
+
+    def test_reordered_shards_restore_global_q_order(self):
+        self.fixture.SE_mode_energies_eV = [0., 0., .01]
+        self.run_calculation()
+        self.split_pending_shards()
+        write_mode_output(self.fixture)
+        verify_qnu_output(self.fixture)
+
+    def test_noncontiguous_q_scatter_with_multiple_states_and_energies(self):
+        self.fixture.qpoints = np.array([[i / 5, 0., 0.] for i in range(5)])
+        self.fixture.q_size = np.array([5, 1, 1])
+        self.fixture.weight_q = np.array([.05, .1, .2, .25, .4])
+        self.fixture.SE_mode_energies_eV = np.array([-.003, .003, .001]) * QTcts.HARTREEtoEV
+        self.run_calculation()
+        self.split_pending_shards(groups=((4, 0, 2), (3, 1)))
+        write_mode_output(self.fixture)
+        verify_qnu_output(self.fixture)
+
+    def test_unsorted_local_q_records_restore_global_q_order(self):
+        self.fixture.SE_mode_energies_eV = [0., 0., .01]
+        self.run_calculation()
+        path = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu/by_q/rank_000000.h5'
+        with h5py.File(path, 'r+') as stream:
+            for name in ('q_indices_global_0based', 'qpoints_frac', 'q_weights',
+                         'phonon_energies_eV', 'phonon_included_mask'):
+                stream[name][:] = stream[name][:][::-1]
+            for name in ('sigma_qnu_weighted_eV', 'final_state_channel_count_pre_sym'):
+                stream[name][:] = stream[name][:][:, ::-1]
+        write_mode_output(self.fixture)
+        verify_qnu_output(self.fixture)
+
+    def test_cross_shard_state_mismatch_rejected(self):
+        self.fixture.SE_mode_energies_eV = [0., 0., .01]
+        self.run_calculation()
+        path = self.split_pending_shards()
+        with h5py.File(path / 'rank_000001.h5', 'r+') as stream:
+            stream['state_bands_1based'][0] += 1
+        with self.assertRaisesRegex(RuntimeError, 'state_bands_1based'):
+            write_mode_output(self.fixture)
+        self.assertFalse((path.parent / 'manifest.json').exists())
+
+    def test_missing_or_unfinished_shards_rejected(self):
+        for case in ('missing_q', 'missing_file', 'incomplete'):
+            self.fixture = Fixture(new_output('invalid_shard_' + case + '_'))
+            self.fixture.SE_mode_energies_eV = [0., 0., .01]
+            self.run_calculation()
+            folder = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu'
+            context = self.fixture._electron_self_energy_qnu
+            if case == 'missing_q':
+                context['q_count'] += 1
+            elif case == 'missing_file':
+                context['q_count'] += 1
+                context['rank_q_counts'].append(1)
+            else:
+                with h5py.File(folder / 'by_q/rank_000000.h5', 'r+') as stream:
+                    stream.attrs['complete'] = False
+            with self.subTest(case=case), self.assertRaises(RuntimeError):
+                write_mode_output(self.fixture)
+            self.assertFalse((folder / 'manifest.json').exists())
+
+    def test_energy_outputs_detect_corrupt_sigma(self):
+        self.fixture.SE_mode_energies_eV = [0., 0., .01]
+        self.run_calculation()
+        folder = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu'
+        with h5py.File(folder / 'by_q/rank_000000.h5', 'r+') as stream:
+            stream['sigma_qnu_weighted_eV'][0, 0, 1, 0] += .01
+        with self.assertRaises(RuntimeError):
+            write_mode_output(self.fixture)
+        self.assertFalse((folder / 'manifest.json').exists())
+        for path in folder.glob('Sigma_qnu_E_*.h5'):
+            with h5py.File(path, 'r') as stream:
+                self.assertFalse(stream.attrs['complete'])
+
+    def test_energy_output_conflicts_preserve_existing_files(self):
+        for common in (True, False):
+            self.fixture = Fixture(new_output('export_conflict_'))
+            self.fixture.SE_mode_energies_eV = [0., 0., .01]
+            self.run_calculation()
+            folder = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu'
+            filename = 'Sigma_qnu_common.h5' if common else 'Sigma_qnu_E_0.000000eV_i000032.h5'
+            target = folder / filename
+            with target.open('xb') as stream:
+                stream.write(b'existing-output-sentinel')
+            with self.subTest(common=common), self.assertRaises(RuntimeError):
+                write_mode_output(self.fixture)
+            self.assertEqual(target.read_bytes(), b'existing-output-sentinel')
+            self.assertFalse((folder / 'manifest.json').exists())
+
+    def test_energy_write_failure_leaves_no_completion_marker(self):
+        self.fixture.SE_mode_energies_eV = [0., 0., .01]
+        self.run_calculation()
+        folder = Path(self.fixture.outdir) / 'self_energy/electron_self_energy_qnu'
+        original = h5py.Dataset.__setitem__
+
+        def fail_sigma(dataset, *args, **kwargs):
+            if Path(dataset.file.filename).name.startswith('Sigma_qnu_E_'):
+                raise OSError('injected energy write failure')
+            return original(dataset, *args, **kwargs)
+
+        with patch.object(h5py.Dataset, '__setitem__', new=fail_sigma):
+            with self.assertRaisesRegex(RuntimeError, 'injected energy write failure'):
+                write_mode_output(self.fixture)
+        self.assertIsNone(self.fixture._electron_self_energy_modes)
+        self.assertIsNone(self.fixture._electron_self_energy_qnu)
+        self.assertFalse((folder / 'manifest.json').exists())
+        for path in folder.glob('Sigma_qnu_E_*.h5'):
+            with h5py.File(path, 'r') as stream:
+                self.assertFalse(stream.attrs['complete'])
 
     def test_disabled_and_enabled_return_same_total_and_spectrum(self):
         enabled = self.run_calculation()

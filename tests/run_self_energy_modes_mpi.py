@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
+import h5py
+
 os.environ['MODE_TEST_MPI'] = '1'
 from self_energy_modes_support import (
     Fixture, np, QTcts, assert_close, expected, identity, new_output, save_json,
@@ -141,6 +143,27 @@ def verify_failures():
         expect_collective_error(lambda: write_mode_output(fixture), 'injected manifest failure')
     assert fixture._electron_self_energy_modes is None and fixture._electron_self_energy_qnu is None
     METRICS['collective_failure_stages'] += ['qnu_open', 'qnu_append', 'qnu_flush', 'manifest']
+
+    for label, prefix in (('common_output', 'Sigma_qnu_common'),
+                          ('energy_output', 'Sigma_qnu_E_')):
+        fixture = fixture_for(label + '_failure')
+        fixture.SE_mode_energies_eV = [0., 0., .01]
+        calculate(fixture)
+        original_file = h5py.File
+
+        def fail_export(filename, mode='r', *args, **kwargs):
+            if RANK == 0 and mode == 'x' and Path(filename).name.startswith(prefix):
+                raise OSError('injected ' + label + ' failure')
+            return original_file(filename, mode, *args, **kwargs)
+
+        with patch.object(h5py, 'File', side_effect=fail_export):
+            expect_collective_error(lambda: write_mode_output(fixture), 'injected ' + label)
+        assert fixture._electron_self_energy_modes is None
+        assert fixture._electron_self_energy_qnu is None
+        if RANK == 0:
+            folder = Path(fixture.outdir) / 'self_energy/electron_self_energy_qnu'
+            assert not (folder / 'manifest.json').exists()
+        METRICS['collective_failure_stages'].append(label)
 
 
 def verify_band_workflow():
