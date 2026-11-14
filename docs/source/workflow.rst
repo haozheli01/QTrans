@@ -10,6 +10,12 @@ coupling (EPC) and transport properties through two stages: **preparation**
 reusable real-space datasets; calculation evaluates the selected property
 using these datasets and the requested sampling meshes.
 
+.. important::
+
+   Dense implementations and features with sparse counterparts are generally
+   no longer maintained and are not recommended for use. Please use their
+   sparse counterparts. The calculator uses sparse EPC gradients by default.
+
 .. figure:: /_static/intro.png
    :alt: QTrans workflow from atomic displacements and electronic Hamiltonians to phonons, EPC matrix elements, and transport properties.
    :width: 75%
@@ -147,17 +153,28 @@ the prepared datasets to the calculator.
      - ``phonon.unitcell_filename``, ``phonon.force_infos_filename``,
        ``phonon.supercell_matrix``
      - Phonon frequencies and eigenvectors
-   * - ``grad_mat.npy`` or ``grad_mat_sparse.npy``
+   * - ``grad_mat_sparse.npy`` (recommended); ``grad_mat.npy`` (legacy)
      - ``epc.grad_mat_path``
      - Real-space EPC gradients
    * - ``mat_info_sc.npy``
      - ``epc.mat_info_sc_path``
      - Supercell-to-unit-cell mapping for the gradients
 
-For ``grad_mat_sparse.npy``, set ``advanced.read_sparse_grad_mat: True``;
-for ``grad_mat.npy``, set it to ``False``. The gradient matrix and mapping
-must come from the same preparation. Each calculation loads the datasets
-it requires; a bare electronic band calculation does not need EPC gradients.
+The recommended defaults are:
+
+.. code-block:: yaml
+
+   advanced:
+     read_sparse_grad_mat: True
+   epc:
+     grad_mat_path: ./grad_mat_sparse.npy
+
+Set ``epc.grad_mat_path`` explicitly if the sparse file is elsewhere.
+To use legacy ``grad_mat.npy`` data, explicitly set
+``advanced.read_sparse_grad_mat: False`` and provide the dense file path.
+The gradient matrix and mapping must come from the same preparation. Each
+calculation loads the datasets it requires; a bare electronic band
+calculation does not need EPC gradients.
 
 Calculation
 -----------

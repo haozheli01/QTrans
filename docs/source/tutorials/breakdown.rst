@@ -22,8 +22,9 @@ Reference outputs are provided in ``tutorials/Si/openmx/breakdown/ref/``,
 which can be used to compare with your own results to verify that **QTrans** is running correctly.
 
 The directory contains ``input-sparse.yaml`` and reference outputs in
-``ref/``. The input enables :ref:`read_sparse_grad_mat <cal_read_sparse_grad_mat>`
-to read the sparse EPC gradients.
+``ref/``. The input explicitly retains the default
+:ref:`read_sparse_grad_mat <cal_read_sparse_grad_mat>` value of ``True``
+to read the recommended sparse EPC gradients.
 
 .. code-block:: bash
 
