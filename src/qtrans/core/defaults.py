@@ -151,9 +151,6 @@ calculator_default_parameters:Dict[str, Dict[str, Any]] = {
     'self-energy': {
         'SE_type': 'electron', # electron, phonon
         'SE_mode_resolved': False,
-        'SE_mode_k_indices': None,  # 1-based electronic path indices
-        'SE_mode_bands': None,  # absolute 1-based initial bands to save
-        'SE_mode_energies_eV': None,  # None: full SE_erange; otherwise [min, max, step] in eV
         'SE_erange': [-1.0, 1.0, 0.01],  # [emin, emax, estep] in eV
         'over_band_edge': 0.2, # eV
         'ncarrier': 10000000000000000.0,  # 10^16 cm^-3

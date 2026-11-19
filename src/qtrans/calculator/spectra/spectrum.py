@@ -7,7 +7,6 @@ from qtrans.core.logging import log
 from qtrans.calculator.spectra.self_energy_modes import (
     check_mode_output, make_mode_payload, mode_collective_stage, mode_metadata,
 )
-from qtrans.calculator.spectra.self_energy_qnu import QnuWriter, qnu_output_path, verify_qnu_sums
 from qtrans.extensions import electron_self_energy_cal_EPC_helper_sparse
 from qtrans.extensions import electron_self_energy_cal_EPC_helper_sparse_batch
 from qtrans.extensions import free_grad_mat_context
@@ -197,7 +196,7 @@ def _prepare_electron_epc_self_energy_q_parallel(QTc_obj, k_grid:np.ndarray, q_g
             QTc_obj._grad_mat_context = prepare_grad_mat(QTc_obj.grad_mat)
             QTc_obj._sparse_grad_cache = prepare_sparse_grad_cache(QTc_obj.grad_mat)
 
-    return efocus_threshold, k_grid, eigen, eigen_vecs, q_grid_local, weights_q_local, freq_grid, phon_vecs, apply_correction_for_qs, q_indices
+    return efocus_threshold, k_grid, eigen, eigen_vecs, q_grid_local, weights_q_local, freq_grid, phon_vecs, apply_correction_for_qs
 
 
 def _get_batch_epc_match_table(omega_list: np.ndarray, eig_kpqs: np.ndarray,
@@ -305,26 +304,17 @@ def _spectrum_function_electron_epc_dense(QTc_obj, k_grid:np.ndarray, q_grid:np.
 
 def _spectrum_function_electron_epc_sparse(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_metal:bool=False):
     QTc_obj._electron_self_energy_modes = None
-    QTc_obj._electron_self_energy_qnu = None
-    QTc_obj._self_energy_qnu_writer = None
     try:
         return _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid, q_grid, is_metal)
     except Exception:
         QTc_obj._electron_self_energy_modes = None
-        QTc_obj._electron_self_energy_qnu = None
         raise
     finally:
-        writer = QTc_obj._self_energy_qnu_writer
-        try:
-            if writer is not None:
-                writer.close()
-        finally:
-            QTc_obj._self_energy_qnu_writer = None
-            context = getattr(QTc_obj, '_grad_mat_context', None)
-            if context is not None:
-                free_grad_mat_context(context)
-                QTc_obj._grad_mat_context = None
-            QTc_obj._sparse_grad_cache = None
+        context = getattr(QTc_obj, '_grad_mat_context', None)
+        if context is not None:
+            free_grad_mat_context(context)
+            QTc_obj._grad_mat_context = None
+        QTc_obj._sparse_grad_cache = None
 
 
 def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_metal:bool=False):
@@ -336,7 +326,7 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
                               QTc_obj.apply_correction or QTc_obj.quadrupole_correction):
             raise ValueError('Branch self-energy requires nonmagnetic sparse EPC without SOC/LRC.')
         kpoints_frac = np.array(k_grid, dtype=float, copy=True) if mode_resolved else None
-    efocus_threshold, k_grid, eigen, eigen_vecs, q_grid_local, weights_q_local, freq_grid, phon_vecs, apply_correction_for_qs, q_indices = \
+    efocus_threshold, k_grid, eigen, eigen_vecs, q_grid_local, weights_q_local, freq_grid, phon_vecs, apply_correction_for_qs = \
         _prepare_electron_epc_self_energy_q_parallel(QTc_obj, k_grid, q_grid, is_metal=is_metal)
     with mode_collective_stage(QTc_obj, "self-energy allocation"):
         omega_list = np.arange(QTc_obj.SE_erange[0], QTc_obj.SE_erange[1]+QTc_obj.SE_erange[2]/10.0, QTc_obj.SE_erange[2])
@@ -359,33 +349,14 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
             if np.any(apply_correction_for_qs):
                 raise ValueError('Long-range correction is unsupported for branch self-energy.')
             sigma_mode_local = np.zeros((nks, nbands, nbranches, nomegas), dtype=np.complex128)
-            writer = QnuWriter(QTc_obj, kpoints_frac, q_grid, q_indices, weights_q_local,
-                               freq_grid, omega_list, eigen.T, enk_inside_all)
-            QTc_obj._self_energy_qnu_writer = writer
-            if QTc_obj.rank == 0:
-                output_bytes = (len(writer.state_k) * len(q_grid) * nbranches *
-                                len(writer.energy_indices) * 16)
-                log(f'Qnu complex self-energy output: {output_bytes / 1024**3:.3f} GiB '
-                    'in rank shards plus the same size in fixed-energy files '
-                    '(excluding shared data and references).\n', rank=0)
             kernel_statistics = {'rank': QTc_obj.rank, 'q_count': len(q_grid_local),
                                  'calls': 0, 'kernel_seconds': 0.0, 'threads': set(),
                                  'scratch_bytes_max': 0, 'mode_array_bytes': sigma_mode_local.nbytes}
             log(f'Branch self-energy array per rank: {sigma_mode_local.nbytes / 1024**2:.3f} MiB '
                 '(excluding output and MPI temporaries).\n', rank=QTc_obj.rank)
 
-    if mode_resolved:
-        with mode_collective_stage(QTc_obj, 'qnu output directory'):
-            if QTc_obj.rank == 0:
-                qnu_output_path(QTc_obj).mkdir(parents=True, exist_ok=False)
-                (qnu_output_path(QTc_obj) / 'by_q').mkdir(exist_ok=False)
-        with mode_collective_stage(QTc_obj, 'qnu shard creation'):
-            writer.open()
-
     with mode_collective_stage(QTc_obj, "local q integration"):
         for iq, q in enumerate(q_grid_local):
-            if mode_resolved:
-                writer.buffer.fill(0)
             freq, eigen_vec_phon, apply_correction_for_this_q = freq_grid[iq], phon_vecs[iq], apply_correction_for_qs[iq]
             bose_qvs = bose_weight(freq, QTc_obj.temperature)
             atomic_phase = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
@@ -477,24 +448,19 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
                     np.ascontiguousarray(bose_qvs), fermi_kpqs,
                     self_energies_local, np.ascontiguousarray(omega_list),
                     weights_q_local[iq], QTc_obj.smeark,
-                    *([sigma_mode_local, writer.descriptor] if mode_resolved else []))
+                    *([sigma_mode_local] if mode_resolved else []))
                 if mode_resolved:
                     kernel_statistics['calls'] += 1
                     kernel_statistics['kernel_seconds'] += stats['kernel_seconds']
                     kernel_statistics['threads'].add(stats['threads'])
                     kernel_statistics['scratch_bytes_max'] = max(
                         kernel_statistics['scratch_bytes_max'], stats['scratch_total'])
-            if mode_resolved:
-                writer.append(iq, match_table_all, enk_inside_all)
             if QTc_obj.rank == 0:
                 logger.step(iq+1)
-        if mode_resolved:
-            writer.close(success=True)
 
     if mode_resolved:
         allreduce_array_in_place_chunks(self_energies_local, QTc_obj.comm)
         allreduce_array_in_place_chunks(sigma_mode_local, QTc_obj.comm)
-        allreduce_array_in_place_chunks(writer.branch_sum, QTc_obj.comm)
         kernel_statistics['threads'] = sorted(kernel_statistics['threads'])
         rank_statistics = ([kernel_statistics] if QTc_obj.comm is None else
                            QTc_obj.comm.allgather(kernel_statistics))
@@ -508,25 +474,11 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
             for branch in range(nbranches):
                 sigma_mode_local[:, :, branch, :] = QTc_obj._self_energy_symmetrize(
                     eigen_all, sigma_mode_local[:, :, branch, :])
-            errors = verify_qnu_sums(writer, sigma_mode_local, self_energies)
             if QTc_obj.rank == 0:
                 metadata = mode_metadata(QTc_obj, kpoints_frac, q_grid, rank_statistics)
                 QTc_obj._electron_self_energy_modes = make_mode_payload(
                     QTc_obj, sigma_mode_local, self_energies, omega_list, eigen_all,
                     kpoints_frac, enk_inside_all, metadata)
-                QTc_obj._electron_self_energy_qnu = {
-                    'q_count': len(q_grid),
-                    'rank_q_counts': [item['q_count'] for item in rank_statistics],
-                    'errors': errors,
-                    'selection': {
-                        'k_indices_1based': writer.k_indices + 1,
-                        'bands_1based': QTc_obj.SE_mode_bands,
-                        'energy_indices_in_full_grid_0based': writer.energy_indices,
-                        'state_order': 'k_major_cartesian_product_in_input_order',
-                    },
-                    'state_k': writer.state_k, 'state_band': writer.state_band,
-                    'energy_indices': writer.energy_indices,
-                }
         if QTc_obj.rank == 0:
             se_imag = self_energies.imag
             se_real = self_energies.real
@@ -636,7 +588,7 @@ def _spectrum_function_electron_epc_collinear_dense(QTc_obj, k_grid:np.ndarray, 
     return eigen_all, omega_list, self_energies, spectrum_func
 
 def _spectrum_function_electron_epc_collinear_sparse(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_metal:bool=False):
-    efocus_threshold, k_grid, eigen, eigen_vecs, q_grid_local, weights_q_local, freq_grid, phon_vecs, apply_correction_for_qs, _ = \
+    efocus_threshold, k_grid, eigen, eigen_vecs, q_grid_local, weights_q_local, freq_grid, phon_vecs, apply_correction_for_qs = \
         _prepare_electron_epc_self_energy_q_parallel(QTc_obj, k_grid, q_grid, is_metal=is_metal)
     omega_list = np.arange(QTc_obj.SE_erange[0], QTc_obj.SE_erange[1]+QTc_obj.SE_erange[2]/10.0, QTc_obj.SE_erange[2])
     if is_metal:

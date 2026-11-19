@@ -173,9 +173,6 @@ Blocks
 
             :ref:`SE_type <cal_SE_type>`,
             :ref:`SE_mode_resolved <cal_SE_mode_resolved>`,
-            :ref:`SE_mode_k_indices <cal_SE_mode_k_indices>`,
-            :ref:`SE_mode_bands <cal_SE_mode_bands>`,
-            :ref:`SE_mode_energies_eV <cal_SE_mode_energies_eV>`,
             :ref:`SE_erange <cal_SE_erange>`,
             :ref:`over_band_edge <cal_over_band_edge_self_energy>`,
             :ref:`ncarrier <cal_ncarrier_self_energy>`
@@ -1422,70 +1419,8 @@ self-energy block
 
     All ``3 * natoms`` branches are saved after the q sum and electronic
     degeneracy average. Existing total self-energy and spectrum formats are
-    preserved. Also save full q/branch contributions for selected electronic
-    states. The code writes one ``Sigma_qnu_E_*.h5`` per selected energy directly under
-    ``<outdir>/self_energy/electron_self_energy_qnu/``. Shared coordinates,
-    frequencies, state identities, masks, references, and metadata are stored
-    once for these energy files in ``Sigma_qnu_common.h5``. Original per-rank
-    HDF5 shards are retained in the ``by_q/`` subdirectory. This output is
-    automatic; no additional option is required. Explicit
-    ``SE_mode_k_indices`` and ``SE_mode_bands`` are required when enabled;
-    existing enabled inputs must add these selections. Both the NPZ and qnu
-    directory are created exclusively; use a new output directory for each
-    run. See :ref:`electron-self-energy-modes` for axes, units, memory
-    requirements, and validation instructions.
-
-:ref:`Back to top <cal_title_keywords>`
-
-.. _cal_SE_mode_k_indices:
-.. param-card:: SE_mode_k_indices
-   :options: <b><i>*LIST[INT]*</i></b>
-   :default: None
-   :block: self-energy
-
-    Nonempty list of distinct 1-based indices on the full
-    electronic path. Required for ``SE_mode_resolved: True``. The Cartesian
-    product with ``SE_mode_bands`` defines the qnu output states, in input
-    order with the band index varying fastest. This only selects output;
-    it does not change the calculation or the original branch NPZ.
-
-:ref:`Back to top <cal_title_keywords>`
-
-.. _cal_SE_mode_bands:
-.. param-card:: SE_mode_bands
-   :options: <b><i>*LIST[INT]*</i></b>
-   :default: None
-   :block: self-energy
-
-    Nonempty list of distinct absolute 1-based initial band
-    numbers to save, all contained in ``transport.bands_indices``. Required
-    when enabled. The final-state sum still includes all configured transport
-    bands, and electronic averaging retains all their near-degenerate partners.
-
-:ref:`Back to top <cal_title_keywords>`
-
-.. _cal_SE_mode_energies_eV:
-.. param-card:: SE_mode_energies_eV
-   :options: null, <b><i>*LIST[FLOAT,FLOAT,FLOAT]*</i></b>
-   :default: null
-   :block: self-energy
-
-    Output energy range relative to the Fermi energy, in eV.
-    ``null`` saves the full ``SE_erange`` grid. Otherwise provide
-    ``[min, max, step]``, as for ``SE_erange``, with finite values,
-    ``min <= max``, and ``step > 0``. The grid is generated with
-    ``numpy.arange(min, max + step / 10, step)``, using the same endpoint
-    convention as ``SE_erange``. To select one energy, use ``[E, E, step]``.
-
-    Every generated energy must uniquely match one point of the full
-    ``SE_erange`` grid within an absolute tolerance of ``1e-9 eV``;
-    duplicate grid selections and off-grid energies are rejected.
-    No interpolation is performed. This range selects only the qnu HDF5
-    output; the full calculation grid still controls final-state filtering
-    and the original NPZ. Each selected energy produces exactly one
-    ``Sigma_qnu_E_*.h5``, containing all selected states and all q points.
-    Its filename includes the energy rounded to six decimal places and the
-    full-grid 0-based index; the stored energy retains full precision.
+    preserved. The NPZ is created exclusively; use a new output directory for
+    each run.
 
 :ref:`Back to top <cal_title_keywords>`
 
