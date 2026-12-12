@@ -150,4 +150,3 @@ We can also plot the phonon dispersion of Si, as shown in Figure 2.
    :scale: 75 %
 
    **Figure 2:**  Calculated phonon dispersion of Si.
-
