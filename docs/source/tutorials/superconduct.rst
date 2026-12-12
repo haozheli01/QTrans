@@ -45,8 +45,10 @@ Step 2. Configure the calculation
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The supplied configuration uses the OpenMX 14-orbital definition and sparse
-EPC gradients. Keep ``advanced.read_sparse_grad_mat: True`` consistent with
-``epc.grad_mat_path: ../data/grad_mat_sparse.npy``. Phonons are constructed
+EPC gradients, the recommended format. It explicitly retains the default
+``advanced.read_sparse_grad_mat: True`` and sets
+``epc.grad_mat_path: ../data/grad_mat_sparse.npy`` to locate the data.
+Phonons are constructed
 using a ``3 x 3 x 3`` supercell, and modes below 0.5 meV are excluded by
 ``epc.phonon_frequency_cutoff``.
 

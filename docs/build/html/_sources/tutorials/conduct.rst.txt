@@ -10,6 +10,15 @@ self-energy relaxation time approximation (ERTA) and the linearised iterative Bo
 equation (IBTE) via **QTrans** using ``cal_mode: 'conductivity'``.
 The relevant theories are briefly introduced in the :ref:`Conductivity <theory_conductivity>` section.
 
+.. important::
+
+    Use the sparse examples for new calculations. Dense implementations and
+    features with sparse counterparts are generally no longer maintained and
+    are not recommended for use. The dense examples and results below are
+    retained as historical comparisons. They require an explicit
+    ``advanced.read_sparse_grad_mat: False`` and a dense ``epc.grad_mat_path``;
+    the defaults are now ``True`` and ``./grad_mat_sparse.npy``.
+
 .. warning::
     The following tutorials are designed for instructional purposes.
     To save computation time, the parameter settings are simplified and the results are not fully converged.
@@ -27,9 +36,11 @@ Once **QTrans** is installed in your Conda environment, you can easily run the f
 
 The calculation directory contains ``input-dense.yaml``,
 ``input-sparse.yaml``, and the reference outputs in ``ref/``.
-The dense input reads ``grad_mat.npy``, while the sparse input reads
-``grad_mat_sparse.npy`` and enables ``advanced.read_sparse_grad_mat``.
-Compare their results to check the effect of sparsification for this system.
+The recommended sparse input reads ``grad_mat_sparse.npy`` and explicitly
+retains the default ``advanced.read_sparse_grad_mat: True``.
+The legacy dense input reads ``grad_mat.npy`` with
+``advanced.read_sparse_grad_mat: False``. Their historical results illustrate
+the effect of sparsification for this system.
 
 .. code-block:: none
 
@@ -53,9 +64,10 @@ Activate the Conda environment in which **QTrans** is installed:
 1. Self-energy relaxation time approximation (ERTA)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Here, we perform a **QTrans** calculation to calculate the conductivity of fcc aluminum on the
-32x32x32 k-point and q-point grids using the self-energy relaxation time approximation (ERTA) with the
-dense gradient matrix.
+The historical dense example below calculates the conductivity of fcc aluminum
+on 32x32x32 k-point and q-point grids using the self-energy relaxation time
+approximation (ERTA). For new calculations, use the sparse configuration
+provided later in this subsection.
 
 You can first check the input flags in ``input-dense.yaml`` and make sure you understand the meaning of each tag.
 We consider the first six bands by setting ``bands_indices: '1-6'``, and choose an energy window with a half-width of 0.2 eV,
@@ -74,6 +86,9 @@ The complete ``input-dense.yaml`` is:
       nao_max: 14
       Ham_type: openmx
       outdir: './'
+
+    advanced:
+      read_sparse_grad_mat: False
 
     phonon:
       supercell_matrix: [[3, 0, 0], [0, 3, 0], [0, 0, 3]]
@@ -161,9 +176,10 @@ The complete ``input-sparse.yaml`` is:
       ibte_error: 0.00001
       ibte_cycle: 250
 
-You can also use ``input-sparse.yaml`` with ``read_sparse_grad_mat`` setting to ``True`` in the
-``advanced`` block to use the sparse gradient matrix and then compare the accuracy and runtime with
-the dense gradient matrix case:
+Use the recommended ``input-sparse.yaml`` for new calculations. It explicitly
+sets ``read_sparse_grad_mat: True`` in the ``advanced`` block, matching the
+default, and selects the sparse gradient file. The historical dense result
+above is retained for comparison:
 
 .. code-block:: none
 
@@ -187,9 +203,9 @@ IBTE uses the same input variables as ERTA, except for setting ``mob_level: ibte
 Set ``ibte_error`` for the convergence threshold and ``ibte_cycle`` for
 the maximum number of iterations.
 
-Both supplied OpenMX Al inputs select ERTA. Copy each input and set
-``conductivity.mob_level: ibte`` before running IBTE. For example, save
-the following complete configuration as ``input-dense-ibte.yaml``:
+Both supplied OpenMX Al inputs select ERTA. For new calculations, use the
+sparse IBTE configuration below. The historical dense IBTE comparison uses
+the following complete configuration, saved as ``input-dense-ibte.yaml``:
 
 .. code-block:: yaml
 
@@ -199,6 +215,9 @@ the following complete configuration as ``input-dense-ibte.yaml``:
       nao_max: 14
       Ham_type: openmx
       outdir: './'
+
+    advanced:
+      read_sparse_grad_mat: False
 
     phonon:
       supercell_matrix: [[3, 0, 0], [0, 3, 0], [0, 0, 3]]
@@ -421,6 +440,8 @@ tags related to magnetism, such as ``magnetic_type: 'collinear'`` and ``magnetic
 Place these tags in the ``advanced`` block. ``magnetic_type: collinear``
 enables separate spin channels. The sparse input also sets
 ``magnetic_tolerance: 0.4`` for magnetic symmetry detection.
+Use the sparse configuration for new calculations; the dense configuration
+and results are retained as a historical comparison.
 
 Here we include the sixth to tenth bands by specifying ``bands_indices: '6-10'``, and
 adopt the default energy window defined by a half-width of 0.2 eV using ``over_band_edge: 0.2``.
@@ -439,6 +460,7 @@ The complete ``input-dense.yaml`` is:
       outdir: './'
 
     advanced:
+      read_sparse_grad_mat: False
       magnetic_type: 'collinear'
 
     phonon:
@@ -616,7 +638,8 @@ q-grid, **QTrans** employs Monte Carlo integration (``MC_sampling``) with import
 Two sampling types are supported: ``'uniform'`` and ``'Cauchy'``.
 In this tutorial, we use ``MC_sampling: 'Cauchy'`` and set the
 number of q-points to ``nsamples: 10000`` to reduce computational time. The k-grid is set to 40x40x40.
-Here we use the sparse gradient matrix to speedup the calculations (``read_sparse_grad_mat: True``).
+Here we use the recommended sparse gradient matrix and explicitly retain
+the default ``read_sparse_grad_mat: True``.
 
 .. note::
     One can increase the number of random q-points until the electron-phonon scattering rate is fully

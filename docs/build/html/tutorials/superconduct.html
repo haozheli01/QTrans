@@ -8,8 +8,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Superconductivity Calculation &mdash; QTrans 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=e59714d7" />
-      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=c10d0862" />
       <link rel="stylesheet" type="text/css" href="../_static/style.css?v=1b4ad821" />
 
@@ -19,10 +19,10 @@
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
       <script src="../_static/documentation_options.js?v=8d563738"></script>
-      <script src="../_static/doctools.js?v=9bcbadda"></script>
-      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
-      <script src="../_static/design-tabs.js?v=f930bc37"></script>
-      <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -154,17 +154,19 @@ and EPC data preparation. Reference outputs for this calculation are in
 <section id="step-2-configure-the-calculation">
 <h3>Step 2. Configure the calculation<a class="headerlink" href="#step-2-configure-the-calculation" title="Link to this heading"></a></h3>
 <p>The supplied configuration uses the OpenMX 14-orbital definition and sparse
-EPC gradients. Keep <code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">True</span></code> consistent with
-<code class="docutils literal notranslate"><span class="pre">epc.grad_mat_path:</span> <span class="pre">../data/grad_mat_sparse.npy</span></code>. Phonons are constructed
+EPC gradients, the recommended format. It explicitly retains the default
+<code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">True</span></code> and sets
+<code class="docutils literal notranslate"><span class="pre">epc.grad_mat_path:</span> <span class="pre">../data/grad_mat_sparse.npy</span></code> to locate the data.
+Phonons are constructed
 using a <code class="docutils literal notranslate"><span class="pre">3</span> <span class="pre">x</span> <span class="pre">3</span> <span class="pre">x</span> <span class="pre">3</span></code> supercell, and modes below 0.5 meV are excluded by
 <code class="docutils literal notranslate"><span class="pre">epc.phonon_frequency_cutoff</span></code>.</p>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-sc.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;superconductivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'superconductivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
@@ -183,7 +185,7 @@ using a <code class="docutils literal notranslate"><span class="pre">3</span> <s
 <span class="nt">transport</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">k_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">30</span><span class="p p-Indicator">,</span><span class="nv">30</span><span class="p p-Indicator">,</span><span class="nv">30</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">q_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">30</span><span class="p p-Indicator">,</span><span class="nv">30</span><span class="p p-Indicator">,</span><span class="nv">30</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;1-3&#39;</span>
+<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">'1-3'</span>
 <span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
 <span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span>
 <span class="w">  </span><span class="nt">gauss_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">-99</span>
@@ -238,7 +240,7 @@ logarithmic average phonon energy is
 <span class="math notranslate nohighlight">\(T_c\)</span> decreases with increasing <span class="math notranslate nohighlight">\(\mu^*\)</span>: it is approximately
 1.9434 K at 0.05, 1.2742 K at 0.07, and 0.57470 K at 0.10.
 The experimental transition temperature of Al is about 1.2 K
-<span id="id1">[<a class="reference internal" href="../intro/refers.html#id13" title="John F. Cochran and D. E. Mapother. Superconducting transition in aluminum. Phys. Rev., 111:132–142, Jul 1958. URL: https://link.aps.org/doi/10.1103/PhysRev.111.132, doi:10.1103/PhysRev.111.132.">12</a>]</span>; comparison with experiment requires converged
+<span class="bibtex-citation" id="id1">[<a class="reference internal" href="../intro/refers.html#id13" title="John F. Cochran and D. E. Mapother. Superconducting transition in aluminum. Phys. Rev., 111:132–142, Jul 1958. URL: https://link.aps.org/doi/10.1103/PhysRev.111.132, doi:10.1103/PhysRev.111.132.">12</a>]</span>; comparison with experiment requires converged
 numerical settings and a justified choice of <span class="math notranslate nohighlight">\(\mu^*\)</span>.</p>
 <p>Check that the log ends with <code class="docutils literal notranslate"><span class="pre">QTRANS</span> <span class="pre">JOB</span> <span class="pre">SUCCESS</span></code>. Results are written to
 <code class="docutils literal notranslate"><span class="pre">basic.outdir</span></code>, which is the current directory in this example:</p>
@@ -282,7 +284,7 @@ cumulative coupling approaches the reported total <span class="math notranslate 
 upper end of the spectrum; small differences can arise from the rounded
 values saved in <code class="docutils literal notranslate"><span class="pre">a2f.dat</span></code> and the numerical integration.</p>
 <figure class="align-default" id="id2">
-<a class="reference internal image-reference" href="../_images/sc_Al.png"><img alt="Eliashberg spectral function and cumulative electron-phonon coupling of aluminum." src="../_images/sc_Al.png" style="width: 450.0px; height: 450.0px;" />
+<a class="reference internal image-reference" href="../_images/sc_Al.png"><img alt="Eliashberg spectral function and cumulative electron-phonon coupling of aluminum." src="../_images/sc_Al.png" style="width: 450px; height: 450px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 1:</strong>  Eliashberg spectral function <span class="math notranslate nohighlight">\(\alpha^2F(\omega)\)</span> of Al (blue solid
@@ -298,11 +300,11 @@ line) and cumulative coupling <span class="math notranslate nohighlight">\(\lamb
 and EPC data from <code class="docutils literal notranslate"><span class="pre">../data/</span></code>, <code class="docutils literal notranslate"><span class="pre">nao_max:</span> <span class="pre">40</span></code>, bands 5–7, and
 <code class="docutils literal notranslate"><span class="pre">32</span> <span class="pre">x</span> <span class="pre">32</span> <span class="pre">x</span> <span class="pre">32</span></code> k- and q-point meshes. Its complete input is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;superconductivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'superconductivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">abacus</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
@@ -321,7 +323,7 @@ and EPC data from <code class="docutils literal notranslate"><span class="pre">.
 <span class="nt">transport</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">k_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">q_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;5-7&#39;</span>
+<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">'5-7'</span>
 <span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
 <span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span>
 <span class="w">  </span><span class="nt">gauss_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">-99</span>

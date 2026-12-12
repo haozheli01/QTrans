@@ -8,8 +8,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EPC Path Calculation &mdash; QTrans 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=e59714d7" />
-      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=c10d0862" />
       <link rel="stylesheet" type="text/css" href="../_static/style.css?v=1b4ad821" />
 
@@ -19,10 +19,10 @@
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
       <script src="../_static/documentation_options.js?v=8d563738"></script>
-      <script src="../_static/doctools.js?v=9bcbadda"></script>
-      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
-      <script src="../_static/design-tabs.js?v=f930bc37"></script>
-      <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -129,7 +129,8 @@ input-epc-noLRC.yaml ref/
 </pre></div>
 </div>
 <p>In the input file <code class="docutils literal notranslate"><span class="pre">input-epc-noLRC.yaml</span></code>, we set <code class="docutils literal notranslate"><span class="pre">cal_mode:</span> <span class="pre">'epc'</span></code> to compute the EPC matrix elements,
-and enable the use of a sparse gradient matrix (<code class="docutils literal notranslate"><span class="pre">read_sparse_grad_mat:</span> <span class="pre">True</span></code>) to accelerate the calculation.
+and use the recommended sparse gradient matrix, explicitly retaining the
+default <code class="docutils literal notranslate"><span class="pre">read_sparse_grad_mat:</span> <span class="pre">True</span></code>.
 The correction is deactivated by setting <code class="docutils literal notranslate"><span class="pre">apply_correction:</span> <span class="pre">False</span></code>.</p>
 <p>Instead of computing all EPC matrix elements, we focus on a specific process:
 the EPC matrix elements <span class="math notranslate nohighlight">\(\left| g_{\mu\nu b}(\mathbf{k},\mathbf{q}) \right|\)</span> between an initial electronic
@@ -147,7 +148,7 @@ The band structures can be obtained using
 <code class="docutils literal notranslate"><span class="pre">cal_mode:</span> <span class="pre">'band'</span></code>; see the <a class="reference internal" href="qp_disp.html#tutorial-dispersion"><span class="std std-ref">Dispersion of Quasiparticle</span></a> section
 for more information.</p>
 <figure class="align-default" id="id1">
-<a class="reference internal image-reference" href="../_images/tot_band_GaAs.png"><img alt="tot_band_GaAs.png" src="../_images/tot_band_GaAs.png" style="width: 450.0px; height: 600.0px;" />
+<a class="reference internal image-reference" href="../_images/tot_band_GaAs.png"><img alt="tot_band_GaAs.png" src="../_images/tot_band_GaAs.png" style="width: 450px; height: 600px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 1:</strong>  (Top) The calculated electronic band structure of GaAs, with the lowest conduction
@@ -159,11 +160,11 @@ a significant effect on the phonon dispersions.</span><a class="headerlink" href
 </figure>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-epc-noLRC.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;epc&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'epc'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">19</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
@@ -184,10 +185,10 @@ a significant effect on the phonon dispersions.</span><a class="headerlink" href
 
 <span class="nt">dispersion</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">high_symmetry_points</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[[</span><span class="nv">0.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.5</span><span class="p p-Indicator">],[</span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">],[</span><span class="nv">0.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.5</span><span class="p p-Indicator">],[</span><span class="nv">0.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.25</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.75</span><span class="p p-Indicator">],[</span><span class="nv">0.375</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.375</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.75</span><span class="p p-Indicator">],[</span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">]]</span>
-<span class="w">  </span><span class="nt">high_symmetry_labels</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">&#39;L&#39;</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">&#39;G&#39;</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">&#39;X&#39;</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">&#39;W&#39;</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">&#39;K&#39;</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">&#39;G&#39;</span><span class="p p-Indicator">]</span>
+<span class="w">  </span><span class="nt">high_symmetry_labels</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">'L'</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">'G'</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">'X'</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">'W'</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">'K'</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">'G'</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">nks_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">500</span>
 <span class="w">  </span><span class="nt">epc_path_fix_k</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">dispersion_select_index</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;15,15&#39;</span>
+<span class="w">  </span><span class="nt">dispersion_select_index</span><span class="p">:</span><span class="w"> </span><span class="s">'15,15'</span>
 </pre></div>
 </div>
 <p>Now we are ready to launch the <strong>QTrans</strong> calculation with:</p>
@@ -231,11 +232,11 @@ configurations, but the correction is applied only in this run.
 The dipole-correction cutoff <code class="docutils literal notranslate"><span class="pre">q_cut</span></code> belongs in the <code class="docutils literal notranslate"><span class="pre">epc</span></code> block.</p>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-epc-LRC.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;epc&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'epc'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">19</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
@@ -256,10 +257,10 @@ The dipole-correction cutoff <code class="docutils literal notranslate"><span cl
 
 <span class="nt">dispersion</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">high_symmetry_points</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[[</span><span class="nv">0.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.5</span><span class="p p-Indicator">],[</span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">],[</span><span class="nv">0.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.5</span><span class="p p-Indicator">],[</span><span class="nv">0.5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.25</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.75</span><span class="p p-Indicator">],[</span><span class="nv">0.375</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.375</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.75</span><span class="p p-Indicator">],[</span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">]]</span>
-<span class="w">  </span><span class="nt">high_symmetry_labels</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">&#39;L&#39;</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">&#39;G&#39;</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">&#39;X&#39;</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">&#39;W&#39;</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">&#39;K&#39;</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">&#39;G&#39;</span><span class="p p-Indicator">]</span>
+<span class="w">  </span><span class="nt">high_symmetry_labels</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">'L'</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">'G'</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">'X'</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">'W'</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">'K'</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">'G'</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">nks_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">500</span>
 <span class="w">  </span><span class="nt">epc_path_fix_k</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">dispersion_select_index</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;15,15&#39;</span>
+<span class="w">  </span><span class="nt">dispersion_select_index</span><span class="p">:</span><span class="w"> </span><span class="s">'15,15'</span>
 </pre></div>
 </div>
 <p>Launch the <strong>QTrans</strong> calculation with:</p>
@@ -268,7 +269,7 @@ The dipole-correction cutoff <code class="docutils literal notranslate"><span cl
 </div>
 <p>Afterwards, we can plot the corrected EPC matrix elements, as shown in Figure 2.</p>
 <figure class="align-default" id="id2">
-<a class="reference internal image-reference" href="../_images/epc_band_GaAs.png"><img alt="epc_band_GaAs.png" src="../_images/epc_band_GaAs.png" style="width: 450.0px; height: 450.0px;" />
+<a class="reference internal image-reference" href="../_images/epc_band_GaAs.png"><img alt="epc_band_GaAs.png" src="../_images/epc_band_GaAs.png" style="width: 450px; height: 450px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 2:</strong>  Calculated EPC matrix elements <span class="math notranslate nohighlight">\(\left| g_{\mu\nu b}(\mathbf{k},\mathbf{q}) \right|\)</span>

@@ -8,8 +8,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Generation of Hamiltonian and Overlap Matrices &mdash; QTrans 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=e59714d7" />
-      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=c10d0862" />
       <link rel="stylesheet" type="text/css" href="../_static/style.css?v=1b4ad821" />
 
@@ -19,9 +19,9 @@
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
       <script src="../_static/documentation_options.js?v=8d563738"></script>
-      <script src="../_static/doctools.js?v=9bcbadda"></script>
-      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
-      <script src="../_static/design-tabs.js?v=f930bc37"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -178,8 +178,8 @@ Check that the SCF calculation converged before continuing.</p>
 <h4>Step 3. Configure graph packing<a class="headerlink" href="#step-3-configure-graph-packing" title="Link to this heading"></a></h4>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input_graph.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;graph-pack&#39;</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'graph-pack'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">software_path</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">openmx_read_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./read_openmx</span>
@@ -189,8 +189,8 @@ Check that the SCF calculation converged before continuing.</p>
 <span class="w">  </span><span class="nt">DFT_software</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
 
 <span class="nt">graph_pack</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">HSout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;crystal.scfout&#39;</span>
-<span class="w">  </span><span class="nt">vbout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;crystal.out&#39;</span>
+<span class="w">  </span><span class="nt">HSout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">'crystal.scfout'</span>
+<span class="w">  </span><span class="nt">vbout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">'crystal.out'</span>
 <span class="w">  </span><span class="nt">data_folder</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./DFT/</span>
 <span class="w">  </span><span class="nt">converge_step_ratio</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.9</span>
 </pre></div>
@@ -271,8 +271,8 @@ collinear magnetism without spin-orbit coupling.</p>
 <p>The complete Fe <code class="docutils literal notranslate"><span class="pre">input_graph.yaml</span></code> is shown below. Its magnetic setting
 is the main difference from the Al configuration:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;graph-pack&#39;</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'graph-pack'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">software_path</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">openmx_read_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./read_openmx</span>
@@ -283,8 +283,8 @@ is the main difference from the Al configuration:</p>
 <span class="w">  </span><span class="nt">magnetic_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">collinear</span><span class="w"> </span><span class="c1"># Fe is ferromagnetic!</span>
 
 <span class="nt">graph_pack</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">HSout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;crystal.scfout&#39;</span>
-<span class="w">  </span><span class="nt">vbout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;crystal.out&#39;</span>
+<span class="w">  </span><span class="nt">HSout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">'crystal.scfout'</span>
+<span class="w">  </span><span class="nt">vbout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">'crystal.out'</span>
 <span class="w">  </span><span class="nt">data_folder</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./DFT/</span>
 <span class="w">  </span><span class="nt">converge_step_ratio</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.9</span>
 </pre></div>
@@ -370,8 +370,8 @@ requires the original <code class="docutils literal notranslate"><span class="pr
 <p>From <code class="docutils literal notranslate"><span class="pre">tutorials/Al/abacus/graph-pack/</span></code>, configure <code class="docutils literal notranslate"><span class="pre">input_graph.yaml</span></code> as
 follows, replacing the data-directory paths with your local paths:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;graph-pack&#39;</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'graph-pack'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">software_path</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">abacus_dftdata_dir</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/path/to/SG15_ONCV</span>
@@ -413,7 +413,7 @@ Compare with <code class="docutils literal notranslate"><span class="pre">ref/gr
 <p>We can also predict the Hamiltonian using <strong>HamGNN</strong>.
 The prediction example is located in
 <code class="docutils literal notranslate"><span class="pre">tutorials/Al/openmx/predict-HamGNN/</span></code>. It uses the universal Hamiltonian model
-<span id="id4">[<a class="reference internal" href="../intro/refers.html#id4" title="Yang Zhong, Hongyu Yu, Ji-Hui Yang, Xingyu Guo, Hongjun Xiang, and Xingao Gong. Universal Machine Learning Kohn–Sham Hamiltonian for Materials. Chinese Physics Letters, 41(7):077103, June 2024. doi:10.1088/0256-307X/41/7/077103.">9</a>]</span>, available from
+<span class="bibtex-citation" id="id4">[<a class="reference internal" href="../intro/refers.html#id4" title="Yang Zhong, Hongyu Yu, Ji-Hui Yang, Xingyu Guo, Hongjun Xiang, and Xingao Gong. Universal Machine Learning Kohn–Sham Hamiltonian for Materials. Chinese Physics Letters, 41(7):077103, June 2024. doi:10.1088/0256-307X/41/7/077103.">9</a>]</span>, available from
 <a class="reference external" href="https://doi.org/10.5281/zenodo.10827117">Zenodo</a>.</p>
 <section id="prepare-graph-data-for-prediction">
 <h3>Prepare graph data for prediction<a class="headerlink" href="#prepare-graph-data-for-prediction" title="Link to this heading"></a></h3>
@@ -438,8 +438,8 @@ to use their installation paths.</p>
 <code class="docutils literal notranslate"><span class="pre">DFT_software:</span> <span class="pre">openmx</span></code> and <code class="docutils literal notranslate"><span class="pre">nao_max:</span> <span class="pre">26</span></code> to match the universal model’s
 orbital definition. The complete <code class="docutils literal notranslate"><span class="pre">input_graph.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;graph-pack&#39;</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'graph-pack'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">software_path</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">openmx_read_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./read_openmx</span>

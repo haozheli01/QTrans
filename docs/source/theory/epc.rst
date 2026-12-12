@@ -289,7 +289,13 @@ The calculator reads the prepared gradient tensor from
 :ref:`grad_mat_path <cal_grad_mat_path>`. The real-space range is selected by
 :ref:`cell_range_cut <cal_cell_range_cut>`, and
 :ref:`read_sparse_grad_mat <cal_read_sparse_grad_mat>` chooses its storage
-format. Convergence should be checked with respect to the displacement,
+format. The defaults are ``read_sparse_grad_mat: True`` and
+``grad_mat_path: ./grad_mat_sparse.npy``. Sparse implementations are
+recommended; dense implementations and features with sparse counterparts
+are generally no longer maintained and are not recommended for use.
+Legacy dense data require an explicit ``read_sparse_grad_mat: False`` and
+the corresponding dense file path.
+Convergence should be checked with respect to the displacement,
 preparation supercell, retained real-space range, and sparse threshold.
 
 The dipole and quadrupole corrections are controlled by

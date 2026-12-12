@@ -9,4 +9,5 @@ dist/
 .coverage
 htmlcov/
 tests/
-validation/
+/validation/
+/build

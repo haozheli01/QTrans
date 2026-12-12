@@ -8,8 +8,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dispersion of Quasiparticle &mdash; QTrans 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=e59714d7" />
-      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=c10d0862" />
       <link rel="stylesheet" type="text/css" href="../_static/style.css?v=1b4ad821" />
 
@@ -19,9 +19,9 @@
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
       <script src="../_static/documentation_options.js?v=8d563738"></script>
-      <script src="../_static/doctools.js?v=9bcbadda"></script>
-      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
-      <script src="../_static/design-tabs.js?v=f930bc37"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -122,11 +122,11 @@ Here we comment out these two tags to use the automatically generated k-path.
 The number of k-points along the path, <code class="docutils literal notranslate"><span class="pre">nks_path</span></code>, is set to 1000 to ensure better resolution.</p>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-ele.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;band&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'band'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">dispersion</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">nks_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1000</span>
@@ -165,7 +165,7 @@ and are not shifted relative to the Fermi level. The Fermi level can be determin
 see the <a class="reference internal" href="qp_dos.html#tutorial-dos"><span class="std std-ref">DOS of Quasiparticle</span></a> section. Use the VBM obtained from the same electronic data as the reference energy.
 The band structure is shifted accordingly and plotted in Figure 1.</p>
 <figure class="align-default" id="id1">
-<a class="reference internal image-reference" href="../_images/band_Si.png"><img alt="band_Si.png" src="../_images/band_Si.png" style="width: 450.0px; height: 450.0px;" />
+<a class="reference internal image-reference" href="../_images/band_Si.png"><img alt="band_Si.png" src="../_images/band_Si.png" style="width: 450px; height: 450px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 1:</strong>  Calculated electron dispersion of Si. The Fermi level is aligned
@@ -190,11 +190,11 @@ Here we also use the automatically generated high-symmetry path.
 The number of k-points along the path, <code class="docutils literal notranslate"><span class="pre">nks_path</span></code>, is set to 1000 to ensure better resolution.</p>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-ph.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;phonon&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'phonon'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">phonon</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">supercell_matrix</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[[</span><span class="nv">4.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">4</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">4</span><span class="p p-Indicator">]]</span>
@@ -213,7 +213,7 @@ The number of k-points along the path, <code class="docutils literal notranslate
 similar to the case of electronic band dispersion. However, the unit of energy in <code class="docutils literal notranslate"><span class="pre">phbands.dispersion</span></code> is meV.</p>
 <p>We can also plot the phonon dispersion of Si, as shown in Figure 2.</p>
 <figure class="align-default" id="id2">
-<a class="reference internal image-reference" href="../_images/band_Si_ph.png"><img alt="band_Si_ph.png" src="../_images/band_Si_ph.png" style="width: 450.0px; height: 450.0px;" />
+<a class="reference internal image-reference" href="../_images/band_Si_ph.png"><img alt="band_Si_ph.png" src="../_images/band_Si_ph.png" style="width: 450px; height: 450px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 2:</strong>  Calculated phonon dispersion of Si.</span><a class="headerlink" href="#id2" title="Link to this image"></a></p>

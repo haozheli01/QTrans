@@ -723,6 +723,11 @@ class _ConfigMixin:
         """
         self._set('SE_mode_resolved', validate_bool,      'self-energy', 5305)
         self._set('SE_erange',      validate_numpy_array, 'self-energy', 5302, (3,), float)
+        if self.SE_mode_resolved:
+            if (not np.isfinite(self.SE_erange).all() or self.SE_erange[2] <= 0 or
+                    self.SE_erange[1] < self.SE_erange[0]):
+                raise InputParameterError(5302, 'self-energy', 'SE_erange',
+                                          'Require finite min <= max and step > 0.')
         self._set('over_band_edge', validate_num,         'self-energy', 5303)
         self._set('ncarrier',       validate_num,         'self-energy', 5304)
 

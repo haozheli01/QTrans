@@ -8,8 +8,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Electron-Phonon Coupling &mdash; QTrans 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=e59714d7" />
-      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=c10d0862" />
       <link rel="stylesheet" type="text/css" href="../_static/style.css?v=1b4ad821" />
 
@@ -19,10 +19,10 @@
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
       <script src="../_static/documentation_options.js?v=8d563738"></script>
-      <script src="../_static/doctools.js?v=9bcbadda"></script>
-      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
-      <script src="../_static/design-tabs.js?v=f930bc37"></script>
-      <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -113,7 +113,7 @@
 <p><strong>QTrans</strong> evaluates electron-phonon coupling (EPC) by combining real-space
 Hamiltonian derivatives, atomic orbital expansion coefficients, and phonon
 eigenvectors. The formulation accounts for the motion and nonorthogonality
-of the atomic orbital basis <span id="id1">[<a class="reference internal" href="../intro/refers.html#id2" title="Yang Zhong, Shixu Liu, Binhua Zhang, Zhiguo Tao, Yuting Sun, Weibin Chu, Xin-Gao Gong, Ji-Hui Yang, and Hongjun Xiang. Accelerating the calculation of electron–phonon coupling strength with machine learning. Nature Computational Science, 4(8):615–625, August 2024. doi:10.1038/s43588-024-00668-7.">1</a>]</span>.
+of the atomic orbital basis <span class="bibtex-citation" id="id1">[<a class="reference internal" href="../intro/refers.html#id2" title="Yang Zhong, Shixu Liu, Binhua Zhang, Zhiguo Tao, Yuting Sun, Weibin Chu, Xin-Gao Gong, Ji-Hui Yang, and Hongjun Xiang. Accelerating the calculation of electron–phonon coupling strength with machine learning. Nature Computational Science, 4(8):615–625, August 2024. doi:10.1038/s43588-024-00668-7.">1</a>]</span>.
 Long-range electrostatic contributions can be added for polar and
 quadrupolar interactions.</p>
 <section id="matrix-element-and-phonon-convention">
@@ -331,7 +331,13 @@ calculations without spin-orbit coupling.</p>
 <a class="reference internal" href="../keywords/calculator.html#cal-grad-mat-path"><span class="std std-ref">grad_mat_path</span></a>. The real-space range is selected by
 <a class="reference internal" href="../keywords/calculator.html#cal-cell-range-cut"><span class="std std-ref">cell_range_cut</span></a>, and
 <a class="reference internal" href="../keywords/calculator.html#cal-read-sparse-grad-mat"><span class="std std-ref">read_sparse_grad_mat</span></a> chooses its storage
-format. Convergence should be checked with respect to the displacement,
+format. The defaults are <code class="docutils literal notranslate"><span class="pre">read_sparse_grad_mat:</span> <span class="pre">True</span></code> and
+<code class="docutils literal notranslate"><span class="pre">grad_mat_path:</span> <span class="pre">./grad_mat_sparse.npy</span></code>. Sparse implementations are
+recommended; dense implementations and features with sparse counterparts
+are generally no longer maintained and are not recommended for use.
+Legacy dense data require an explicit <code class="docutils literal notranslate"><span class="pre">read_sparse_grad_mat:</span> <span class="pre">False</span></code> and
+the corresponding dense file path.
+Convergence should be checked with respect to the displacement,
 preparation supercell, retained real-space range, and sparse threshold.</p>
 <p>The dipole and quadrupole corrections are controlled by
 <a class="reference internal" href="../keywords/calculator.html#cal-apply-correction"><span class="std std-ref">apply_correction</span></a> and

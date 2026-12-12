@@ -8,8 +8,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Intrinsic Dielectric Breakdown &mdash; QTrans 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=e59714d7" />
-      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=c10d0862" />
       <link rel="stylesheet" type="text/css" href="../_static/style.css?v=1b4ad821" />
 
@@ -19,10 +19,10 @@
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
       <script src="../_static/documentation_options.js?v=8d563738"></script>
-      <script src="../_static/doctools.js?v=9bcbadda"></script>
-      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
-      <script src="../_static/design-tabs.js?v=f930bc37"></script>
-      <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -119,8 +119,9 @@ All necessary data files are available in <code class="docutils literal notransl
 Reference outputs are provided in <code class="docutils literal notranslate"><span class="pre">tutorials/Si/openmx/breakdown/ref/</span></code>,
 which can be used to compare with your own results to verify that <strong>QTrans</strong> is running correctly.</p>
 <p>The directory contains <code class="docutils literal notranslate"><span class="pre">input-sparse.yaml</span></code> and reference outputs in
-<code class="docutils literal notranslate"><span class="pre">ref/</span></code>. The input enables <a class="reference internal" href="../keywords/calculator.html#cal-read-sparse-grad-mat"><span class="std std-ref">read_sparse_grad_mat</span></a>
-to read the sparse EPC gradients.</p>
+<code class="docutils literal notranslate"><span class="pre">ref/</span></code>. The input explicitly retains the default
+<a class="reference internal" href="../keywords/calculator.html#cal-read-sparse-grad-mat"><span class="std std-ref">read_sparse_grad_mat</span></a> value of <code class="docutils literal notranslate"><span class="pre">True</span></code>
+to read the recommended sparse EPC gradients.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span>tutorials/Si/openmx/breakdown/
 </pre></div>
 </div>
@@ -129,7 +130,7 @@ to read the sparse EPC gradients.</p>
 </pre></div>
 </div>
 <figure class="align-default" id="id1">
-<span id="fig-band-si-breakdown"></span><a class="reference internal image-reference" href="../_images/band_Si_breakdown.png"><img alt="band_Si_breakdown.png" src="../_images/band_Si_breakdown.png" style="width: 450.0px; height: 450.0px;" />
+<span id="fig-band-si-breakdown"></span><a class="reference internal image-reference" href="../_images/band_Si_breakdown.png"><img alt="band_Si_breakdown.png" src="../_images/band_Si_breakdown.png" style="width: 450px; height: 450px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 1:</strong>  The calculated band structures of silicon.
@@ -158,11 +159,11 @@ over electron energies up to <code class="docutils literal notranslate"><span cl
 <code class="docutils literal notranslate"><span class="pre">fbd_erange</span></code> defines the wider energy grid used for the rate output.</p>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-sparse.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;breakdown&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'breakdown'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
@@ -181,7 +182,7 @@ over electron energies up to <code class="docutils literal notranslate"><span cl
 <span class="nt">transport</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">k_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">q_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;5-8&#39;</span>
+<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">'5-8'</span>
 <span class="w">  </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">300.0</span>
 <span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">50.0</span>
 <span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">50.0</span>

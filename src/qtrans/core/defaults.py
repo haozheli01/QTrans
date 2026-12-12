@@ -6,7 +6,7 @@ from typing import Dict
 
 calculator_default_parameters:Dict[str, Dict[str, Any]] = {
     'advanced': {
-        'read_sparse_grad_mat': False,
+        'read_sparse_grad_mat': True,
         # MiB budget for sparse mobility k-point wavefunction batches.
         'k_batch_mem': 256,
         'q_split_mode': 'hash-cyclic',
@@ -59,7 +59,7 @@ calculator_default_parameters:Dict[str, Dict[str, Any]] = {
         'chiral_projection': False,
     },
     'epc': {
-        'grad_mat_path': "./grad_mat.npy",
+        'grad_mat_path': "./grad_mat_sparse.npy",
         'mat_info_sc_path': "./mat_info_sc.npy",
         'cell_range_cut': [10, 10, 10],
         'phonon_frequency_cutoff': 0.5,    # meV

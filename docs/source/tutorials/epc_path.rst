@@ -36,7 +36,8 @@ the ``ref/`` folder containing reference outputs:
     input-epc-noLRC.yaml ref/
 
 In the input file ``input-epc-noLRC.yaml``, we set ``cal_mode: 'epc'`` to compute the EPC matrix elements,
-and enable the use of a sparse gradient matrix (``read_sparse_grad_mat: True``) to accelerate the calculation.
+and use the recommended sparse gradient matrix, explicitly retaining the
+default ``read_sparse_grad_mat: True``.
 The correction is deactivated by setting ``apply_correction: False``.
 
 Instead of computing all EPC matrix elements, we focus on a specific process:

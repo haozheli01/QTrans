@@ -8,8 +8,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Intrinsic Dielectric Breakdown &mdash; QTrans 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=e59714d7" />
-      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=c10d0862" />
       <link rel="stylesheet" type="text/css" href="../_static/style.css?v=1b4ad821" />
 
@@ -19,10 +19,10 @@
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
       <script src="../_static/documentation_options.js?v=8d563738"></script>
-      <script src="../_static/doctools.js?v=9bcbadda"></script>
-      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
-      <script src="../_static/design-tabs.js?v=f930bc37"></script>
-      <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -103,11 +103,11 @@
              
   <section id="intrinsic-dielectric-breakdown">
 <span id="theory-breakdown"></span><h1>Intrinsic Dielectric Breakdown<a class="headerlink" href="#intrinsic-dielectric-breakdown" title="Link to this heading"></a></h1>
-<a class="custom-class reference internal image-reference" href="../_images/breakdown.png"><img alt="Illustration of the intrinsic dielectric breakdown model." class="custom-class align-center" src="../_images/breakdown.png" style="width: 419px; height: 200px;" />
+<a class="custom-class reference internal image-reference" href="../_images/breakdown.png"><img alt="Illustration of the intrinsic dielectric breakdown model." class="align-center custom-class" src="../_images/breakdown.png" style="width: 419px; height: 200px;" />
 </a>
 <p><strong>QTrans</strong> estimates the intrinsic dielectric breakdown field by comparing
 field-induced electron heating with energy transfer to phonons
-<span id="id1">[<a class="reference internal" href="../intro/refers.html#id6" title="Y. Sun, S. A. Boggs, and R. Ramprasad. The intrinsic electrical breakdown strength of insulators from first principles. Applied Physics Letters, 101(13):132906, September 2012. doi:10.1063/1.4755841.">6</a>, <a class="reference internal" href="../intro/refers.html#id5" title="Shixu Liu, Hongjun Xiang, Xin-Gao Gong, and Ji-Hui Yang. Intrinsic Breakdown Strength: Theoretical Derivation and First-Principles Calculations. Physical Review Letters, 134(8):086301, February 2025. doi:10.1103/PhysRevLett.134.086301.">7</a>]</span>.
+<span class="bibtex-citation" id="id1">[<a class="reference internal" href="../intro/refers.html#id6" title="Y. Sun, S. A. Boggs, and R. Ramprasad. The intrinsic electrical breakdown strength of insulators from first principles. Applied Physics Letters, 101(13):132906, September 2012. doi:10.1063/1.4755841.">6</a>, <a class="reference internal" href="../intro/refers.html#id5" title="Shixu Liu, Hongjun Xiang, Xin-Gao Gong, and Ji-Hui Yang. Intrinsic Breakdown Strength: Theoretical Derivation and First-Principles Calculations. Physical Review Letters, 134(8):086301, February 2025. doi:10.1103/PhysRevLett.134.086301.">7</a>]</span>.
 This energy-balance model describes dilute conduction electrons interacting
 with an equilibrium phonon bath. It uses a scalar effective mass and an
 energy-averaged scattering time; it does not include defect-assisted or
@@ -191,7 +191,7 @@ positively to the total scattering rate <span class="math notranslate nohighligh
 </section>
 <section id="breakdown-criterion">
 <h2>Breakdown Criterion<a class="headerlink" href="#breakdown-criterion" title="Link to this heading"></a></h2>
-<p>The von Hippel criterion <span id="id2">[<a class="reference internal" href="../intro/refers.html#id7" title="A. Von Hippel. Electric breakdown of solid and liquid insulators. Journal of Applied Physics, 8(12):815–832, December 1937. doi:10.1063/1.1710258.">8</a>]</span> requires
+<p>The von Hippel criterion <span class="bibtex-citation" id="id2">[<a class="reference internal" href="../intro/refers.html#id7" title="A. Von Hippel. Electric breakdown of solid and liquid insulators. Journal of Applied Physics, 8(12):815–832, December 1937. doi:10.1063/1.1710258.">8</a>]</span> requires
 field-induced heating to exceed the net phonon energy loss throughout the
 energy interval needed for impact ionization:</p>
 <div class="math notranslate nohighlight">

@@ -8,8 +8,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Resistivity Calculation &mdash; QTrans 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=e59714d7" />
-      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=c10d0862" />
       <link rel="stylesheet" type="text/css" href="../_static/style.css?v=1b4ad821" />
 
@@ -19,10 +19,10 @@
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
       <script src="../_static/documentation_options.js?v=8d563738"></script>
-      <script src="../_static/doctools.js?v=9bcbadda"></script>
-      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
-      <script src="../_static/design-tabs.js?v=f930bc37"></script>
-      <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -106,6 +106,15 @@
 within the momentum relaxation time approximation (MRTA)
 by using the <code class="docutils literal notranslate"><span class="pre">cal_mode:</span> <span class="pre">'resistivity'</span></code> of <strong>QTrans</strong>.
 The relevant theories are briefly introduced in the <a class="reference internal" href="../theory/resistivity.html#theory-resistivity"><span class="std std-ref">Resistivity</span></a> section.</p>
+<div class="admonition important">
+<p class="admonition-title">Important</p>
+<p>Use the sparse example for new calculations. Dense implementations and
+features with sparse counterparts are generally no longer maintained and
+are not recommended for use. The dense example and results below are
+retained as a historical comparison. Dense data require an explicit
+<code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">False</span></code> and a dense <code class="docutils literal notranslate"><span class="pre">epc.grad_mat_path</span></code>;
+the defaults are now <code class="docutils literal notranslate"><span class="pre">True</span></code> and <code class="docutils literal notranslate"><span class="pre">./grad_mat_sparse.npy</span></code>.</p>
+</div>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
 <p>The following tutorials are designed for instructional purposes.
@@ -124,7 +133,8 @@ the reference outputs in <code class="docutils literal notranslate"><span class=
 input-dense.yaml  input-sparse.yaml ref/
 </pre></div>
 </div>
-<p>We first use the dense gradient matrix to perform the calculation on a 16x16x16 k/q-point grid.
+<p>The historical dense example below uses a 16x16x16 k/q-point grid.
+Use the sparse configuration provided later in this tutorial for new calculations.
 The smearings for both k-point and q-point integrations are set to 40 meV using <code class="docutils literal notranslate"><span class="pre">smeark:</span> <span class="pre">40</span></code> and
 <code class="docutils literal notranslate"><span class="pre">smearq:</span> <span class="pre">40</span></code>. The smearing type is set to the derivative of the Fermi-Dirac function via <code class="docutils literal notranslate"><span class="pre">gauss_type:</span> <span class="pre">-99</span></code>.
 Here <code class="docutils literal notranslate"><span class="pre">smeark</span></code> sets the electronic kernel width; it is independent of
@@ -138,11 +148,14 @@ which usually yields a good approximation.
 In this case, we use the value estimated by <strong>QTrans</strong> by leaving it unset; both reference runs report 2.0 carriers per unit cell.</p>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-dense.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;resistivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'resistivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
+
+<span class="nt">advanced</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">False</span>
 
 <span class="nt">phonon</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">supercell_matrix</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[[</span><span class="nv">3.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">3</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">3</span><span class="p p-Indicator">]]</span>
@@ -158,7 +171,7 @@ In this case, we use the value estimated by <strong>QTrans</strong> by leaving i
 <span class="nt">transport</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">k_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">q_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;1-6&#39;</span>
+<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">'1-6'</span>
 <span class="w">  </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">300.0</span>
 <span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
 <span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
@@ -176,8 +189,8 @@ In this case, we use the value estimated by <strong>QTrans</strong> by leaving i
 </div>
 <p>Runtime depends on the hardware and parallel configuration.
 At the end of the run, you should see output like this:</p>
-<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>Ziman&#39;s resistance(micro-Ohm*cm) =   9.0476e-01
-Allen&#39;s resistance(micro-Ohm*cm) =   2.8562e+00
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>Ziman's resistance(micro-Ohm*cm) =   9.0476e-01
+Allen's resistance(micro-Ohm*cm) =   2.8562e+00
 </pre></div>
 </div>
 <p>After the calculation, <strong>QTrans</strong> generates a file named <code class="docutils literal notranslate"><span class="pre">a2f.dat</span></code>, which contains
@@ -192,14 +205,14 @@ Preserve the dense-run spectrum before starting the sparse calculation:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cp<span class="w"> </span>a2f.dat<span class="w"> </span>a2f_dense.dat
 </pre></div>
 </div>
-<p>Next, we use the sparse gradient matrix to calculate the electrical resistivity.
+<p>The recommended sparse example calculates the electrical resistivity as follows.
 The complete <code class="docutils literal notranslate"><span class="pre">input-sparse.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;resistivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'resistivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
@@ -218,7 +231,7 @@ The complete <code class="docutils literal notranslate"><span class="pre">input-
 <span class="nt">transport</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">k_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">q_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;1-6&#39;</span>
+<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">'1-6'</span>
 <span class="w">  </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">300.0</span>
 <span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
 <span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
@@ -235,13 +248,14 @@ The complete <code class="docutils literal notranslate"><span class="pre">input-
 </pre></div>
 </div>
 <p>At the end of the run, you should see output similar to the following:</p>
-<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>Ziman&#39;s resistance(micro-Ohm*cm) =   9.0455e-01
-Allen&#39;s resistance(micro-Ohm*cm) =   2.8555e+00
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>Ziman's resistance(micro-Ohm*cm) =   9.0455e-01
+Allen's resistance(micro-Ohm*cm) =   2.8555e+00
 </pre></div>
 </div>
-<p>The sparse configuration enables <code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">True</span></code>
-and reads <code class="docutils literal notranslate"><span class="pre">grad_mat_sparse.npy</span></code>. It yields results within approximately
-0.03% of the dense calculation for both formulas. After this run, preserve
+<p>The sparse configuration explicitly retains the default
+<code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">True</span></code> and reads <code class="docutils literal notranslate"><span class="pre">grad_mat_sparse.npy</span></code>.
+The historical sparse results differ by approximately 0.03% or less from
+the dense results for both formulas. After this run, preserve
 the spectrum with:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cp<span class="w"> </span>a2f.dat<span class="w"> </span>a2f_sparse.dat
 </pre></div>
@@ -257,7 +271,7 @@ convergence with respect to sampling or smearing.</p>
 (<span class="math notranslate nohighlight">\(\lambda\)</span> and <span class="math notranslate nohighlight">\(\lambda_{tr}\)</span>) using the <code class="docutils literal notranslate"><span class="pre">a2f.dat</span></code> file.
 The converged results are shown in Figure 1.</p>
 <figure class="align-default" id="id3">
-<a class="reference internal image-reference" href="../_images/a2f_Al.png"><img alt="a2f_Al.png" src="../_images/a2f_Al.png" style="width: 450.0px; height: 450.0px;" />
+<a class="reference internal image-reference" href="../_images/a2f_Al.png"><img alt="a2f_Al.png" src="../_images/a2f_Al.png" style="width: 450px; height: 450px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 1:</strong> The converged Eliashberg and transport spectral functions of Al.</span><a class="headerlink" href="#id3" title="Link to this image"></a></p>
@@ -272,14 +286,14 @@ are therefore generally suitable only for isotropic metals.</p>
 as introduced in the <a class="reference internal" href="conduct.html#tutorial-conductivity"><span class="std std-ref">Conductivity Calculation</span></a> section.
 This approach is not limited to isotropic metals and is applicable to all metallic systems.</p>
 <p>At convergence, the calculated electrical resistivity results comparing with the
-experimental results <span id="id1">[<a class="reference internal" href="../intro/refers.html#id11" title="P. D. Desai, H. M. James, and C. Y. Ho. Electrical resistivity of aluminum and manganese. Journal of Physical and Chemical Reference Data, 13(4):1131-1172, 10 1984. URL: https://doi.org/10.1063/1.555725, doi:10.1063/1.555725.">10</a>]</span> at different temperatures, are shown in Figure 2.</p>
+experimental results <span class="bibtex-citation" id="id1">[<a class="reference internal" href="../intro/refers.html#id11" title="P. D. Desai, H. M. James, and C. Y. Ho. Electrical resistivity of aluminum and manganese. Journal of Physical and Chemical Reference Data, 13(4):1131-1172, 10 1984. URL: https://doi.org/10.1063/1.555725, doi:10.1063/1.555725.">10</a>]</span> at different temperatures, are shown in Figure 2.</p>
 <figure class="align-default" id="id4">
-<a class="reference internal image-reference" href="../_images/resistivity_Al.png"><img alt="resistivity_Al.png" src="../_images/resistivity_Al.png" style="width: 450.0px; height: 450.0px;" />
+<a class="reference internal image-reference" href="../_images/resistivity_Al.png"><img alt="resistivity_Al.png" src="../_images/resistivity_Al.png" style="width: 450px; height: 450px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 2:</strong> The converged resistivities of Al calculated with MRTA and derived from IBTE
 conductivity results using <strong>QTrans</strong>.
-The experimental data are taken from ref <span id="id2">[<a class="reference internal" href="../intro/refers.html#id11" title="P. D. Desai, H. M. James, and C. Y. Ho. Electrical resistivity of aluminum and manganese. Journal of Physical and Chemical Reference Data, 13(4):1131-1172, 10 1984. URL: https://doi.org/10.1063/1.555725, doi:10.1063/1.555725.">10</a>]</span>.</span><a class="headerlink" href="#id4" title="Link to this image"></a></p>
+The experimental data are taken from ref <span class="bibtex-citation" id="id2">[<a class="reference internal" href="../intro/refers.html#id11" title="P. D. Desai, H. M. James, and C. Y. Ho. Electrical resistivity of aluminum and manganese. Journal of Physical and Chemical Reference Data, 13(4):1131-1172, 10 1984. URL: https://doi.org/10.1063/1.555725, doi:10.1063/1.555725.">10</a>]</span>.</span><a class="headerlink" href="#id4" title="Link to this image"></a></p>
 </figcaption>
 </figure>
 </section>

@@ -7,6 +7,15 @@ within the momentum relaxation time approximation (MRTA)
 by using the ``cal_mode: 'resistivity'`` of **QTrans**.
 The relevant theories are briefly introduced in the :ref:`Resistivity <theory_resistivity>` section.
 
+.. important::
+
+    Use the sparse example for new calculations. Dense implementations and
+    features with sparse counterparts are generally no longer maintained and
+    are not recommended for use. The dense example and results below are
+    retained as a historical comparison. Dense data require an explicit
+    ``advanced.read_sparse_grad_mat: False`` and a dense ``epc.grad_mat_path``;
+    the defaults are now ``True`` and ``./grad_mat_sparse.npy``.
+
 .. warning::
     The following tutorials are designed for instructional purposes.
     To save computation time, the parameter settings are simplified and the results are not fully converged.
@@ -29,7 +38,8 @@ the reference outputs in ``ref/``.
     cd tutorials/Al/openmx/resistivity/ && ls
     input-dense.yaml  input-sparse.yaml ref/
 
-We first use the dense gradient matrix to perform the calculation on a 16x16x16 k/q-point grid.
+The historical dense example below uses a 16x16x16 k/q-point grid.
+Use the sparse configuration provided later in this tutorial for new calculations.
 The smearings for both k-point and q-point integrations are set to 40 meV using ``smeark: 40`` and
 ``smearq: 40``. The smearing type is set to the derivative of the Fermi-Dirac function via ``gauss_type: -99``.
 Here ``smeark`` sets the electronic kernel width; it is independent of
@@ -52,6 +62,9 @@ The complete ``input-dense.yaml`` is:
       nao_max: 14
       Ham_type: openmx
       outdir: './'
+
+    advanced:
+      read_sparse_grad_mat: False
 
     phonon:
       supercell_matrix: [[3.0, 0.0, 0.0], [0, 3, 0], [0, 0, 3]]
@@ -106,7 +119,7 @@ Preserve the dense-run spectrum before starting the sparse calculation:
 
     cp a2f.dat a2f_dense.dat
 
-Next, we use the sparse gradient matrix to calculate the electrical resistivity.
+The recommended sparse example calculates the electrical resistivity as follows.
 The complete ``input-sparse.yaml`` is:
 
 .. code-block:: yaml
@@ -159,9 +172,10 @@ At the end of the run, you should see output similar to the following:
     Ziman's resistance(micro-Ohm*cm) =   9.0455e-01
     Allen's resistance(micro-Ohm*cm) =   2.8555e+00
 
-The sparse configuration enables ``advanced.read_sparse_grad_mat: True``
-and reads ``grad_mat_sparse.npy``. It yields results within approximately
-0.03% of the dense calculation for both formulas. After this run, preserve
+The sparse configuration explicitly retains the default
+``advanced.read_sparse_grad_mat: True`` and reads ``grad_mat_sparse.npy``.
+The historical sparse results differ by approximately 0.03% or less from
+the dense results for both formulas. After this run, preserve
 the spectrum with:
 
 .. code-block:: bash
