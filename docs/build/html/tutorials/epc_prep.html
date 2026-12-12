@@ -8,8 +8,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EPC Gradient Matrix Preparation &mdash; QTrans 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=e59714d7" />
-      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=c10d0862" />
       <link rel="stylesheet" type="text/css" href="../_static/style.css?v=1b4ad821" />
 
@@ -19,10 +19,10 @@
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
       <script src="../_static/documentation_options.js?v=8d563738"></script>
-      <script src="../_static/doctools.js?v=9bcbadda"></script>
-      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
-      <script src="../_static/design-tabs.js?v=f930bc37"></script>
-      <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -138,8 +138,8 @@ paths. Parameters not specified in these files use the program defaults.</p>
 <p>The first configuration generates structures without constructing gradients.
 The complete <code class="docutils literal notranslate"><span class="pre">input_epc_1.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;grad-epc&#39;</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'grad-epc'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">software_path</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">openmx_read_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/path/to/read_openmx</span>
@@ -193,9 +193,9 @@ its matching <code class="docutils literal notranslate"><span class="pre">mat_in
 cell, the following commands illustrate the sequence from <code class="docutils literal notranslate"><span class="pre">epc-prep/</span></code>:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span>perturb/
 <span class="k">for</span><span class="w"> </span>i<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="m">3</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
-<span class="w">    </span>mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$i</span><span class="s2">&quot;</span>
-<span class="w">    </span>cp<span class="w"> </span><span class="s2">&quot;QTepc-</span><span class="si">${</span><span class="nv">i</span><span class="si">}</span><span class="s2">.dat&quot;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$i</span><span class="s2">/openmx.dat&quot;</span>
-<span class="w">    </span><span class="o">(</span><span class="nb">cd</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$i</span><span class="s2">&quot;</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>mpirun<span class="w"> </span>-np<span class="w"> </span><span class="m">8</span><span class="w"> </span>openmx<span class="w"> </span>openmx.dat<span class="w"> </span>&gt;<span class="w"> </span>openmx.out<span class="o">)</span>
+<span class="w">    </span>mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">"</span><span class="nv">$i</span><span class="s2">"</span>
+<span class="w">    </span>cp<span class="w"> </span><span class="s2">"QTepc-</span><span class="si">${</span><span class="nv">i</span><span class="si">}</span><span class="s2">.dat"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$i</span><span class="s2">/openmx.dat"</span>
+<span class="w">    </span><span class="o">(</span><span class="nb">cd</span><span class="w"> </span><span class="s2">"</span><span class="nv">$i</span><span class="s2">"</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>mpirun<span class="w"> </span>-np<span class="w"> </span><span class="m">8</span><span class="w"> </span>openmx<span class="w"> </span>openmx.dat<span class="w"> </span>&gt;<span class="w"> </span>openmx.out<span class="o">)</span>
 <span class="k">done</span>
 </pre></div>
 </div>
@@ -207,8 +207,8 @@ Check that all four SCF calculations have converged.</p>
 Create <code class="docutils literal notranslate"><span class="pre">input_graph.yaml</span></code> in <code class="docutils literal notranslate"><span class="pre">perturb/</span></code> using the reference configuration
 at <code class="docutils literal notranslate"><span class="pre">ref/perturb/input_graph.yaml</span></code> as a guide:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;graph-pack&#39;</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'graph-pack'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">software_path</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">openmx_read_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/path/to/read_openmx</span>
@@ -218,8 +218,8 @@ at <code class="docutils literal notranslate"><span class="pre">ref/perturb/inpu
 <span class="w">  </span><span class="nt">DFT_software</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
 
 <span class="nt">graph_pack</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">HSout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;QTrans.scfout&#39;</span>
-<span class="w">  </span><span class="nt">vbout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;QTrans.out&#39;</span>
+<span class="w">  </span><span class="nt">HSout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">'QTrans.scfout'</span>
+<span class="w">  </span><span class="nt">vbout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">'QTrans.out'</span>
 <span class="w">  </span><span class="nt">data_folder</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./*/</span>
 <span class="w">  </span><span class="nt">converge_step_ratio</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.9</span>
 </pre></div>
@@ -240,8 +240,8 @@ gradients. See <a class="reference internal" href="obtain_hs.html#tutorial-obtai
 <p>The second configuration reads the supercell graphs and mapping. In
 <code class="docutils literal notranslate"><span class="pre">input_epc_2.yaml</span></code>, use the following complete configuration:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;grad-epc&#39;</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'grad-epc'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">software_path</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">openmx_pp_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/path/to/openmx_postprocess</span>
@@ -269,9 +269,10 @@ Hamiltonian alone are not sufficient in a nonorthogonal atomic-orbital basis.</p
 </pre></div>
 </div>
 <p>Check for <code class="docutils literal notranslate"><span class="pre">QTRANS</span> <span class="pre">JOB</span> <span class="pre">SUCCESS</span></code> and compare the outputs with <code class="docutils literal notranslate"><span class="pre">ref/</span></code>.
-The resulting <code class="docutils literal notranslate"><span class="pre">grad_mat.npy</span></code> is the dense gradient matrix;
-<code class="docutils literal notranslate"><span class="pre">grad_mat_sparse.npy</span></code> is its sparse representation, controlled by
-<a class="reference internal" href="../keywords/preparer.html#prep-grad-sparse-thr"><span class="std std-ref">grad_sparse_thr</span></a>.</p>
+The recommended output for calculations is <code class="docutils literal notranslate"><span class="pre">grad_mat_sparse.npy</span></code>, whose
+sparsification is controlled by <a class="reference internal" href="../keywords/preparer.html#prep-grad-sparse-thr"><span class="std std-ref">grad_sparse_thr</span></a>.
+The preparation also writes the dense gradient matrix <code class="docutils literal notranslate"><span class="pre">grad_mat.npy</span></code> for
+legacy use and comparisons.</p>
 </section>
 </section>
 <section id="openmx-magnetic-fe">
@@ -280,8 +281,8 @@ The resulting <code class="docutils literal notranslate"><span class="pre">grad_
 Follow the Al sequence with <code class="docutils literal notranslate"><span class="pre">Fe-pri.dat</span></code> and the supplied
 <code class="docutils literal notranslate"><span class="pre">input_epc_1.yaml</span></code> and <code class="docutils literal notranslate"><span class="pre">input_epc_2.yaml</span></code>. The complete first configuration is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;grad-epc&#39;</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'grad-epc'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">software_path</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">openmx_dftdata_dir</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/path/to/DFT_DATA19</span>
@@ -314,8 +315,8 @@ the reference file is <code class="docutils literal notranslate"><span class="pr
 from <code class="docutils literal notranslate"><span class="pre">./*/</span></code>. Check that all four magnetic calculations are included.</p>
 <p>The complete Fe <code class="docutils literal notranslate"><span class="pre">perturb/input_graph.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;graph-pack&#39;</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'graph-pack'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">software_path</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">openmx_read_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/path/to/read_openmx</span>
@@ -326,16 +327,16 @@ from <code class="docutils literal notranslate"><span class="pre">./*/</span></c
 <span class="w">  </span><span class="nt">magnetic_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">collinear</span>
 
 <span class="nt">graph_pack</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">HSout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;QTrans.scfout&#39;</span>
-<span class="w">  </span><span class="nt">vbout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;QTrans.out&#39;</span>
+<span class="w">  </span><span class="nt">HSout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">'QTrans.scfout'</span>
+<span class="w">  </span><span class="nt">vbout_filename</span><span class="p">:</span><span class="w"> </span><span class="s">'QTrans.out'</span>
 <span class="w">  </span><span class="nt">data_folder</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./*/</span>
 <span class="w">  </span><span class="nt">converge_step_ratio</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.95</span>
 </pre></div>
 </div>
 <p>The complete Fe <code class="docutils literal notranslate"><span class="pre">input_epc_2.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;grad-epc&#39;</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'grad-epc'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">software_path</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">openmx_pp_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/path/to/openmx_postprocess</span>
@@ -374,8 +375,8 @@ it contains the structure, species, and orbital-file information for ABACUS.</p>
 <p>Update the executable and data-directory paths in both preparation files.
 The complete <code class="docutils literal notranslate"><span class="pre">input_epc_1.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;grad-epc&#39;</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'grad-epc'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">software_path</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">abacus_pp_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/path/to/abacus</span>
@@ -409,10 +410,10 @@ Provide matching <code class="docutils literal notranslate"><span class="pre">IN
 <code class="docutils literal notranslate"><span class="pre">out_mat_hs2</span> <span class="pre">1</span></code>. With these files prepared in <code class="docutils literal notranslate"><span class="pre">perturb/</span></code>, run:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span>perturb/
 <span class="k">for</span><span class="w"> </span>i<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="m">3</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
-<span class="w">    </span>mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$i</span><span class="s2">&quot;</span>
-<span class="w">    </span>cp<span class="w"> </span><span class="s2">&quot;QTepc-</span><span class="si">${</span><span class="nv">i</span><span class="si">}</span><span class="s2">.dat&quot;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$i</span><span class="s2">/STRU&quot;</span>
-<span class="w">    </span>cp<span class="w"> </span>INPUT<span class="w"> </span>KPT<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$i</span><span class="s2">/&quot;</span>
-<span class="w">    </span><span class="o">(</span><span class="nb">cd</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$i</span><span class="s2">&quot;</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>mpirun<span class="w"> </span>-np<span class="w"> </span><span class="m">16</span><span class="w"> </span>abacus<span class="w"> </span>&gt;<span class="w"> </span>abacus.out<span class="o">)</span>
+<span class="w">    </span>mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">"</span><span class="nv">$i</span><span class="s2">"</span>
+<span class="w">    </span>cp<span class="w"> </span><span class="s2">"QTepc-</span><span class="si">${</span><span class="nv">i</span><span class="si">}</span><span class="s2">.dat"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$i</span><span class="s2">/STRU"</span>
+<span class="w">    </span>cp<span class="w"> </span>INPUT<span class="w"> </span>KPT<span class="w"> </span><span class="s2">"</span><span class="nv">$i</span><span class="s2">/"</span>
+<span class="w">    </span><span class="o">(</span><span class="nb">cd</span><span class="w"> </span><span class="s2">"</span><span class="nv">$i</span><span class="s2">"</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>mpirun<span class="w"> </span>-np<span class="w"> </span><span class="m">16</span><span class="w"> </span>abacus<span class="w"> </span>&gt;<span class="w"> </span>abacus.out<span class="o">)</span>
 <span class="k">done</span>
 </pre></div>
 </div>
@@ -421,9 +422,9 @@ The reference graph-packing configuration is <code class="docutils literal notra
 The complete <code class="docutils literal notranslate"><span class="pre">perturb/input.yaml</span></code> for graph packing is shown below.
 Update its software paths before running:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="c1"># prep_mode: &#39;grad-epc&#39;</span>
-<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;graph-pack&#39;</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="c1"># prep_mode: 'grad-epc'</span>
+<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'graph-pack'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">software_path</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">abacus_pp_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/path/to/abacus</span>
@@ -459,8 +460,8 @@ with <code class="docutils literal notranslate"><span class="pre">ref/perturb/pa
 <p>The supplied <code class="docutils literal notranslate"><span class="pre">input_epc_2.yaml</span></code> reads the same graph and mapping paths
 as the OpenMX examples. Its complete contents are:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;grad-epc&#39;</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">prep_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'grad-epc'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">software_path</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">abacus_pp_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/path/to/abacus</span>
@@ -493,11 +494,16 @@ matrix files.</p>
 </section>
 <section id="using-the-prepared-data">
 <h2>Using the prepared data<a class="headerlink" href="#using-the-prepared-data" title="Link to this heading"></a></h2>
-<p>In the calculator configuration, set <code class="docutils literal notranslate"><span class="pre">epc.grad_mat_path</span></code> to the selected
-gradient file and <code class="docutils literal notranslate"><span class="pre">epc.mat_info_sc_path</span></code> to its matching mapping. Use
-<code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">True</span></code> with <code class="docutils literal notranslate"><span class="pre">grad_mat_sparse.npy</span></code> and
-<code class="docutils literal notranslate"><span class="pre">False</span></code> with <code class="docutils literal notranslate"><span class="pre">grad_mat.npy</span></code>. The electronic unit-cell data, phonon
-reference cell, basis, magnetic settings, and gradients must be consistent.</p>
+<p>Use <code class="docutils literal notranslate"><span class="pre">grad_mat_sparse.npy</span></code> for new calculations. Dense implementations and
+features with sparse counterparts are generally no longer maintained and
+are not recommended for use.</p>
+<p>The calculator defaults to <code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">True</span></code> and
+<code class="docutils literal notranslate"><span class="pre">epc.grad_mat_path:</span> <span class="pre">./grad_mat_sparse.npy</span></code>. Set <code class="docutils literal notranslate"><span class="pre">epc.grad_mat_path</span></code> to the
+actual sparse file location and <code class="docutils literal notranslate"><span class="pre">epc.mat_info_sc_path</span></code> to its matching
+mapping. For legacy <code class="docutils literal notranslate"><span class="pre">grad_mat.npy</span></code> data, explicitly set
+<code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">False</span></code> and the dense file path. The
+electronic unit-cell data, phonon reference cell, basis, magnetic settings,
+and gradients must be consistent.</p>
 <p>For OpenMX Al, the generated files are handed to the calculation tutorials
 as follows (paths are relative to the tutorial repository root):</p>
 <table class="docutils align-default">
@@ -517,8 +523,8 @@ as follows (paths are relative to the tutorial repository root):</p>
 <td><p><code class="docutils literal notranslate"><span class="pre">data/graph_data.npz</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">basic.graph_data_path_uc</span></code></p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">epc-prep/grad_mat.npy</span></code> or <code class="docutils literal notranslate"><span class="pre">epc-prep/grad_mat_sparse.npy</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">data/grad_mat.npy</span></code> or <code class="docutils literal notranslate"><span class="pre">data/grad_mat_sparse.npy</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">epc-prep/grad_mat_sparse.npy</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">data/grad_mat_sparse.npy</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">epc.grad_mat_path</span></code></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">epc-prep/perturb/mat_info_sc.npy</span></code></p></td>
@@ -529,9 +535,12 @@ as follows (paths are relative to the tutorial repository root):</p>
 </table>
 <p>After successfully generating the gradients, run from the tutorial
 repository root:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cp<span class="w"> </span>-i<span class="w"> </span>tutorials/Al/openmx/epc-prep/grad_mat.npy<span class="w"> </span>tutorials/Al/openmx/data/grad_mat.npy
-cp<span class="w"> </span>-i<span class="w"> </span>tutorials/Al/openmx/epc-prep/grad_mat_sparse.npy<span class="w"> </span>tutorials/Al/openmx/data/grad_mat_sparse.npy
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cp<span class="w"> </span>-i<span class="w"> </span>tutorials/Al/openmx/epc-prep/grad_mat_sparse.npy<span class="w"> </span>tutorials/Al/openmx/data/grad_mat_sparse.npy
 cp<span class="w"> </span>-i<span class="w"> </span>tutorials/Al/openmx/epc-prep/perturb/mat_info_sc.npy<span class="w"> </span>tutorials/Al/openmx/data/mat_info_sc.npy
+</pre></div>
+</div>
+<p>For an optional historical dense comparison, also copy the dense gradient:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cp<span class="w"> </span>-i<span class="w"> </span>tutorials/Al/openmx/epc-prep/grad_mat.npy<span class="w"> </span>tutorials/Al/openmx/data/grad_mat.npy
 </pre></div>
 </div>
 <p>The <code class="docutils literal notranslate"><span class="pre">-i</span></code> option asks before replacing supplied example data. Alternatively,

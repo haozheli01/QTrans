@@ -8,8 +8,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Workflow &mdash; QTrans 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
-      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=e59714d7" />
-      <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=95c83b7e" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=6a604523" />
       <link rel="stylesheet" type="text/css" href="_static/custom.css?v=c10d0862" />
       <link rel="stylesheet" type="text/css" href="_static/style.css?v=1b4ad821" />
 
@@ -19,9 +19,9 @@
       <script src="_static/jquery.js?v=5d32c60e"></script>
       <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
       <script src="_static/documentation_options.js?v=8d563738"></script>
-      <script src="_static/doctools.js?v=9bcbadda"></script>
-      <script src="_static/sphinx_highlight.js?v=dc90522c"></script>
-      <script src="_static/design-tabs.js?v=f930bc37"></script>
+      <script src="_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="_static/design-tabs.js?v=fcb327ea"></script>
     <script src="_static/js/theme.js"></script>
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
@@ -101,6 +101,12 @@ coupling (EPC) and transport properties through two stages: <strong>preparation<
 (<code class="docutils literal notranslate"><span class="pre">QTrans_prep</span></code>) and <strong>calculation</strong> (<code class="docutils literal notranslate"><span class="pre">QTrans_run</span></code>). Preparation produces
 reusable real-space datasets; calculation evaluates the selected property
 using these datasets and the requested sampling meshes.</p>
+<div class="admonition important">
+<p class="admonition-title">Important</p>
+<p>Dense implementations and features with sparse counterparts are generally
+no longer maintained and are not recommended for use. Please use their
+sparse counterparts. The calculator uses sparse EPC gradients by default.</p>
+</div>
 <figure class="align-center" id="id2">
 <a class="reference internal image-reference" href="_images/intro.png"><img alt="QTrans workflow from atomic displacements and electronic Hamiltonians to phonons, EPC matrix elements, and transport properties." src="_images/intro.png" style="width: 75%;" />
 </a>
@@ -246,7 +252,7 @@ the prepared datasets to the calculator.</p>
 <code class="docutils literal notranslate"><span class="pre">phonon.supercell_matrix</span></code></p></td>
 <td><p>Phonon frequencies and eigenvectors</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">grad_mat.npy</span></code> or <code class="docutils literal notranslate"><span class="pre">grad_mat_sparse.npy</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">grad_mat_sparse.npy</span></code> (recommended); <code class="docutils literal notranslate"><span class="pre">grad_mat.npy</span></code> (legacy)</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">epc.grad_mat_path</span></code></p></td>
 <td><p>Real-space EPC gradients</p></td>
 </tr>
@@ -256,10 +262,19 @@ the prepared datasets to the calculator.</p>
 </tr>
 </tbody>
 </table>
-<p>For <code class="docutils literal notranslate"><span class="pre">grad_mat_sparse.npy</span></code>, set <code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">True</span></code>;
-for <code class="docutils literal notranslate"><span class="pre">grad_mat.npy</span></code>, set it to <code class="docutils literal notranslate"><span class="pre">False</span></code>. The gradient matrix and mapping
-must come from the same preparation. Each calculation loads the datasets
-it requires; a bare electronic band calculation does not need EPC gradients.</p>
+<p>The recommended defaults are:</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">advanced</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
+<span class="nt">epc</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">grad_mat_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./grad_mat_sparse.npy</span>
+</pre></div>
+</div>
+<p>Set <code class="docutils literal notranslate"><span class="pre">epc.grad_mat_path</span></code> explicitly if the sparse file is elsewhere.
+To use legacy <code class="docutils literal notranslate"><span class="pre">grad_mat.npy</span></code> data, explicitly set
+<code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">False</span></code> and provide the dense file path.
+The gradient matrix and mapping must come from the same preparation. Each
+calculation loads the datasets it requires; a bare electronic band
+calculation does not need EPC gradients.</p>
 </section>
 <section id="calculation">
 <h2>Calculation<a class="headerlink" href="#calculation" title="Link to this heading"></a></h2>

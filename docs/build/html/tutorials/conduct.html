@@ -8,8 +8,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Conductivity Calculation &mdash; QTrans 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=e59714d7" />
-      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=c10d0862" />
       <link rel="stylesheet" type="text/css" href="../_static/style.css?v=1b4ad821" />
 
@@ -19,10 +19,10 @@
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
       <script src="../_static/documentation_options.js?v=8d563738"></script>
-      <script src="../_static/doctools.js?v=9bcbadda"></script>
-      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
-      <script src="../_static/design-tabs.js?v=f930bc37"></script>
-      <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -122,6 +122,15 @@ ferromagnetic metal Fe, and intrinsic electron mobility of polar semiconductor G
 self-energy relaxation time approximation (ERTA) and the linearised iterative Boltzmann transport
 equation (IBTE) via <strong>QTrans</strong> using <code class="docutils literal notranslate"><span class="pre">cal_mode:</span> <span class="pre">'conductivity'</span></code>.
 The relevant theories are briefly introduced in the <a class="reference internal" href="../theory/conductivity.html#theory-conductivity"><span class="std std-ref">Conductivity</span></a> section.</p>
+<div class="admonition important">
+<p class="admonition-title">Important</p>
+<p>Use the sparse examples for new calculations. Dense implementations and
+features with sparse counterparts are generally no longer maintained and
+are not recommended for use. The dense examples and results below are
+retained as historical comparisons. They require an explicit
+<code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">False</span></code> and a dense <code class="docutils literal notranslate"><span class="pre">epc.grad_mat_path</span></code>;
+the defaults are now <code class="docutils literal notranslate"><span class="pre">True</span></code> and <code class="docutils literal notranslate"><span class="pre">./grad_mat_sparse.npy</span></code>.</p>
+</div>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
 <p>The following tutorials are designed for instructional purposes.
@@ -136,9 +145,11 @@ which can be used to compare with your own results to verify that <strong>QTrans
 <p>Once <strong>QTrans</strong> is installed in your Conda environment, you can easily run the following tutorials.</p>
 <p>The calculation directory contains <code class="docutils literal notranslate"><span class="pre">input-dense.yaml</span></code>,
 <code class="docutils literal notranslate"><span class="pre">input-sparse.yaml</span></code>, and the reference outputs in <code class="docutils literal notranslate"><span class="pre">ref/</span></code>.
-The dense input reads <code class="docutils literal notranslate"><span class="pre">grad_mat.npy</span></code>, while the sparse input reads
-<code class="docutils literal notranslate"><span class="pre">grad_mat_sparse.npy</span></code> and enables <code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat</span></code>.
-Compare their results to check the effect of sparsification for this system.</p>
+The recommended sparse input reads <code class="docutils literal notranslate"><span class="pre">grad_mat_sparse.npy</span></code> and explicitly
+retains the default <code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">True</span></code>.
+The legacy dense input reads <code class="docutils literal notranslate"><span class="pre">grad_mat.npy</span></code> with
+<code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">False</span></code>. Their historical results illustrate
+the effect of sparsification for this system.</p>
 <div class="highlight-none notranslate"><div class="highlight"><pre><span></span>cd tutorials/Al/openmx/conductivity/ &amp;&amp; ls
 input-dense.yaml  input-sparse.yaml ref/
 </pre></div>
@@ -148,7 +159,7 @@ input-dense.yaml  input-sparse.yaml ref/
 </pre></div>
 </div>
 <figure class="align-default" id="id5">
-<a class="reference internal image-reference" href="../_images/band_Al.png"><img alt="band_Al.png" src="../_images/band_Al.png" style="width: 450.0px; height: 450.0px;" />
+<a class="reference internal image-reference" href="../_images/band_Al.png"><img alt="band_Al.png" src="../_images/band_Al.png" style="width: 450px; height: 450px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 1:</strong>  The calculated band structures of aluminum.</span><a class="headerlink" href="#id5" title="Link to this image"></a></p>
@@ -156,9 +167,10 @@ input-dense.yaml  input-sparse.yaml ref/
 </figure>
 <section id="self-energy-relaxation-time-approximation-erta">
 <h3>1. Self-energy relaxation time approximation (ERTA)<a class="headerlink" href="#self-energy-relaxation-time-approximation-erta" title="Link to this heading"></a></h3>
-<p>Here, we perform a <strong>QTrans</strong> calculation to calculate the conductivity of fcc aluminum on the
-32x32x32 k-point and q-point grids using the self-energy relaxation time approximation (ERTA) with the
-dense gradient matrix.</p>
+<p>The historical dense example below calculates the conductivity of fcc aluminum
+on 32x32x32 k-point and q-point grids using the self-energy relaxation time
+approximation (ERTA). For new calculations, use the sparse configuration
+provided later in this subsection.</p>
 <p>You can first check the input flags in <code class="docutils literal notranslate"><span class="pre">input-dense.yaml</span></code> and make sure you understand the meaning of each tag.
 We consider the first six bands by setting <code class="docutils literal notranslate"><span class="pre">bands_indices:</span> <span class="pre">'1-6'</span></code>, and choose an energy window with a half-width of 0.2 eV,
 using <code class="docutils literal notranslate"><span class="pre">over_band_edge:</span> <span class="pre">0.2</span></code>.
@@ -167,11 +179,14 @@ The temperature is set to the room temperature with <code class="docutils litera
 The method used here is ERTA, which is also the default method: <code class="docutils literal notranslate"><span class="pre">mob_level:</span> <span class="pre">erta</span></code>.</p>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-dense.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;conductivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'conductivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
+
+<span class="nt">advanced</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">False</span>
 
 <span class="nt">phonon</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">supercell_matrix</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[[</span><span class="nv">3</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">3</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">3</span><span class="p p-Indicator">]]</span>
@@ -187,7 +202,7 @@ The method used here is ERTA, which is also the default method: <code class="doc
 <span class="nt">transport</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">k_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">q_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;1-6&#39;</span>
+<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">'1-6'</span>
 <span class="w">  </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">300.0</span>
 <span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
 <span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
@@ -216,11 +231,11 @@ The method used here is ERTA, which is also the default method: <code class="doc
 only the diagonal components of the conductivity tensor are non-zero.</p>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-sparse.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;conductivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'conductivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
@@ -239,7 +254,7 @@ only the diagonal components of the conductivity tensor are non-zero.</p>
 <span class="nt">transport</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">k_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">q_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;1-6&#39;</span>
+<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">'1-6'</span>
 <span class="w">  </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">300.0</span>
 <span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
 <span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
@@ -253,9 +268,10 @@ only the diagonal components of the conductivity tensor are non-zero.</p>
 <span class="w">  </span><span class="nt">ibte_cycle</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">250</span>
 </pre></div>
 </div>
-<p>You can also use <code class="docutils literal notranslate"><span class="pre">input-sparse.yaml</span></code> with <code class="docutils literal notranslate"><span class="pre">read_sparse_grad_mat</span></code> setting to <code class="docutils literal notranslate"><span class="pre">True</span></code> in the
-<code class="docutils literal notranslate"><span class="pre">advanced</span></code> block to use the sparse gradient matrix and then compare the accuracy and runtime with
-the dense gradient matrix case:</p>
+<p>Use the recommended <code class="docutils literal notranslate"><span class="pre">input-sparse.yaml</span></code> for new calculations. It explicitly
+sets <code class="docutils literal notranslate"><span class="pre">read_sparse_grad_mat:</span> <span class="pre">True</span></code> in the <code class="docutils literal notranslate"><span class="pre">advanced</span></code> block, matching the
+default, and selects the sparse gradient file. The historical dense result
+above is retained for comparison:</p>
 <div class="highlight-none notranslate"><div class="highlight"><pre><span></span>mpirun -np 8 QTrans_run --config ./input-sparse.yaml &gt; sparse_kq32_erta.out
 </pre></div>
 </div>
@@ -274,15 +290,18 @@ Runtime depends on the gradient sparsity, hardware, and parallel configuration.<
 IBTE uses the same input variables as ERTA, except for setting <code class="docutils literal notranslate"><span class="pre">mob_level:</span> <span class="pre">ibte</span></code>.
 Set <code class="docutils literal notranslate"><span class="pre">ibte_error</span></code> for the convergence threshold and <code class="docutils literal notranslate"><span class="pre">ibte_cycle</span></code> for
 the maximum number of iterations.</p>
-<p>Both supplied OpenMX Al inputs select ERTA. Copy each input and set
-<code class="docutils literal notranslate"><span class="pre">conductivity.mob_level:</span> <span class="pre">ibte</span></code> before running IBTE. For example, save
-the following complete configuration as <code class="docutils literal notranslate"><span class="pre">input-dense-ibte.yaml</span></code>:</p>
+<p>Both supplied OpenMX Al inputs select ERTA. For new calculations, use the
+sparse IBTE configuration below. The historical dense IBTE comparison uses
+the following complete configuration, saved as <code class="docutils literal notranslate"><span class="pre">input-dense-ibte.yaml</span></code>:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;conductivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'conductivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
+
+<span class="nt">advanced</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">False</span>
 
 <span class="nt">phonon</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">supercell_matrix</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[[</span><span class="nv">3</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">3</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">3</span><span class="p p-Indicator">]]</span>
@@ -298,7 +317,7 @@ the following complete configuration as <code class="docutils literal notranslat
 <span class="nt">transport</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">k_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">q_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;1-6&#39;</span>
+<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">'1-6'</span>
 <span class="w">  </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">300.0</span>
 <span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
 <span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
@@ -332,11 +351,11 @@ Converged in 19 cycles with error = 5.2005e-06
 IBTE also reports the initial ERTA solution before iteration.</p>
 <p>For the sparse IBTE run, save the following as <code class="docutils literal notranslate"><span class="pre">input-sparse-ibte.yaml</span></code>:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;conductivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'conductivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
@@ -355,7 +374,7 @@ IBTE also reports the initial ERTA solution before iteration.</p>
 <span class="nt">transport</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">k_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">q_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;1-6&#39;</span>
+<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">'1-6'</span>
 <span class="w">  </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">300.0</span>
 <span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
 <span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
@@ -385,15 +404,15 @@ Converged in 19 cycles with error = 5.2080e-06
 </pre></div>
 </div>
 <p>In this tutorial, the IBTE result (<span class="math notranslate nohighlight">\(3.4041\times 10^{7}\)</span>) is larger than that of ERTA (<span class="math notranslate nohighlight">\(2.7448\times 10^{7}\)</span>),
-and is closer to the experimental value of  <span class="math notranslate nohighlight">\(3.659\times 10^{7}\)</span> Siemens/m <span id="id1">[<a class="reference internal" href="../intro/refers.html#id11" title="P. D. Desai, H. M. James, and C. Y. Ho. Electrical resistivity of aluminum and manganese. Journal of Physical and Chemical Reference Data, 13(4):1131-1172, 10 1984. URL: https://doi.org/10.1063/1.555725, doi:10.1063/1.555725.">10</a>]</span>.</p>
+and is closer to the experimental value of  <span class="math notranslate nohighlight">\(3.659\times 10^{7}\)</span> Siemens/m <span class="bibtex-citation" id="id1">[<a class="reference internal" href="../intro/refers.html#id11" title="P. D. Desai, H. M. James, and C. Y. Ho. Electrical resistivity of aluminum and manganese. Journal of Physical and Chemical Reference Data, 13(4):1131-1172, 10 1984. URL: https://doi.org/10.1063/1.555725, doi:10.1063/1.555725.">10</a>]</span>.</p>
 <p>At convergence, the resistivity results derived from the conductivity tensors, in comparison with the
-experimental results <span id="id2">[<a class="reference internal" href="../intro/refers.html#id11" title="P. D. Desai, H. M. James, and C. Y. Ho. Electrical resistivity of aluminum and manganese. Journal of Physical and Chemical Reference Data, 13(4):1131-1172, 10 1984. URL: https://doi.org/10.1063/1.555725, doi:10.1063/1.555725.">10</a>]</span>, are as follows:</p>
+experimental results <span class="bibtex-citation" id="id2">[<a class="reference internal" href="../intro/refers.html#id11" title="P. D. Desai, H. M. James, and C. Y. Ho. Electrical resistivity of aluminum and manganese. Journal of Physical and Chemical Reference Data, 13(4):1131-1172, 10 1984. URL: https://doi.org/10.1063/1.555725, doi:10.1063/1.555725.">10</a>]</span>, are as follows:</p>
 <figure class="align-default" id="id6">
-<a class="reference internal image-reference" href="../_images/conductivity_Al.png"><img alt="conductivity_Al.png" src="../_images/conductivity_Al.png" style="width: 450.0px; height: 450.0px;" />
+<a class="reference internal image-reference" href="../_images/conductivity_Al.png"><img alt="conductivity_Al.png" src="../_images/conductivity_Al.png" style="width: 450px; height: 450px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 2:</strong> The converged resistivity of Al calculated with ERTA and IBTE using <strong>QTrans</strong>.
-The experimental data are taken from ref <span id="id3">[<a class="reference internal" href="../intro/refers.html#id11" title="P. D. Desai, H. M. James, and C. Y. Ho. Electrical resistivity of aluminum and manganese. Journal of Physical and Chemical Reference Data, 13(4):1131-1172, 10 1984. URL: https://doi.org/10.1063/1.555725, doi:10.1063/1.555725.">10</a>]</span>.</span><a class="headerlink" href="#id6" title="Link to this image"></a></p>
+The experimental data are taken from ref <span class="bibtex-citation" id="id3">[<a class="reference internal" href="../intro/refers.html#id11" title="P. D. Desai, H. M. James, and C. Y. Ho. Electrical resistivity of aluminum and manganese. Journal of Physical and Chemical Reference Data, 13(4):1131-1172, 10 1984. URL: https://doi.org/10.1063/1.555725, doi:10.1063/1.555725.">10</a>]</span>.</span><a class="headerlink" href="#id6" title="Link to this image"></a></p>
 </figcaption>
 </figure>
 </section>
@@ -404,11 +423,11 @@ ABACUS data from <code class="docutils literal notranslate"><span class="pre">..
 Unlike the supplied OpenMX inputs, it already selects <code class="docutils literal notranslate"><span class="pre">mob_level:</span> <span class="pre">ibte</span></code>.
 The complete <code class="docutils literal notranslate"><span class="pre">input-sparse.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;conductivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'conductivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">abacus</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
@@ -427,7 +446,7 @@ The complete <code class="docutils literal notranslate"><span class="pre">input-
 <span class="nt">transport</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">k_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">q_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">,</span><span class="nv">32</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;5-7&#39;</span>
+<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">'5-7'</span>
 <span class="w">  </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">300.0</span>
 <span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
 <span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
@@ -467,7 +486,7 @@ input-dense.yaml  input-sparse.yaml ref/
 </pre></div>
 </div>
 <figure class="align-default" id="id7">
-<a class="reference internal image-reference" href="../_images/band_Fe.png"><img alt="band_Fe.png" src="../_images/band_Fe.png" style="width: 450.0px; height: 450.0px;" />
+<a class="reference internal image-reference" href="../_images/band_Fe.png"><img alt="band_Fe.png" src="../_images/band_Fe.png" style="width: 450px; height: 450px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 3:</strong>  The calculated band structures of iron.</span><a class="headerlink" href="#id7" title="Link to this image"></a></p>
@@ -481,21 +500,24 @@ input-dense.yaml  input-sparse.yaml ref/
 tags related to magnetism, such as <code class="docutils literal notranslate"><span class="pre">magnetic_type:</span> <span class="pre">'collinear'</span></code> and <code class="docutils literal notranslate"><span class="pre">magnetic_tolerance:</span> <span class="pre">0.4</span></code>.
 Place these tags in the <code class="docutils literal notranslate"><span class="pre">advanced</span></code> block. <code class="docutils literal notranslate"><span class="pre">magnetic_type:</span> <span class="pre">collinear</span></code>
 enables separate spin channels. The sparse input also sets
-<code class="docutils literal notranslate"><span class="pre">magnetic_tolerance:</span> <span class="pre">0.4</span></code> for magnetic symmetry detection.</p>
+<code class="docutils literal notranslate"><span class="pre">magnetic_tolerance:</span> <span class="pre">0.4</span></code> for magnetic symmetry detection.
+Use the sparse configuration for new calculations; the dense configuration
+and results are retained as a historical comparison.</p>
 <p>Here we include the sixth to tenth bands by specifying <code class="docutils literal notranslate"><span class="pre">bands_indices:</span> <span class="pre">'6-10'</span></code>, and
 adopt the default energy window defined by a half-width of 0.2 eV using <code class="docutils literal notranslate"><span class="pre">over_band_edge:</span> <span class="pre">0.2</span></code>.
 This window is highlighted as the yellow region in Figure 3.
 The temperature is set to the room temperature with <code class="docutils literal notranslate"><span class="pre">temperature:</span> <span class="pre">300.0</span></code>.</p>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-dense.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;conductivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'conductivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">magnetic_type</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;collinear&#39;</span>
+<span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">False</span>
+<span class="w">  </span><span class="nt">magnetic_type</span><span class="p">:</span><span class="w"> </span><span class="s">'collinear'</span>
 
 <span class="nt">phonon</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">supercell_matrix</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[[</span><span class="nv">5.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">5</span><span class="p p-Indicator">]]</span>
@@ -511,7 +533,7 @@ The temperature is set to the room temperature with <code class="docutils litera
 <span class="nt">transport</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">k_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">q_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;6-10&#39;</span>
+<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">'6-10'</span>
 <span class="w">  </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">300.0</span>
 <span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">25</span>
 <span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">25</span>
@@ -546,15 +568,15 @@ is about twice that of the minority spin, which is attributed to the spin-depend
 and spin-dependent scattering.</p>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-sparse.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;conductivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'conductivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
-<span class="w">  </span><span class="nt">magnetic_type</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;collinear&#39;</span>
+<span class="w">  </span><span class="nt">magnetic_type</span><span class="p">:</span><span class="w"> </span><span class="s">'collinear'</span>
 
 <span class="nt">phonon</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">supercell_matrix</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[[</span><span class="nv">5.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">5</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">5</span><span class="p p-Indicator">]]</span>
@@ -570,7 +592,7 @@ and spin-dependent scattering.</p>
 <span class="nt">transport</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">k_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">q_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;6-10&#39;</span>
+<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">'6-10'</span>
 <span class="w">  </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">300.0</span>
 <span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">25</span>
 <span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">25</span>
@@ -610,7 +632,7 @@ mobility of the polar semiconductor GaAs using ERTA.</p>
 electrons and longitudinal optical (LO) phonons.
 These interactions pose challenges in achieving convergence in phonon-limited transport calculations.
 To address this, <strong>QTrans</strong> separates the electron-phonon coupling into two parts using the method
-described in ref <span id="id4">[<a class="reference internal" href="../intro/refers.html#id12" title="Jin-Jian Zhou and Marco Bernardi. Ab initio electron mobility and polar phonon scattering in gaas. Phys. Rev. B, 94:201201, Nov 2016. URL: https://link.aps.org/doi/10.1103/PhysRevB.94.201201, doi:10.1103/PhysRevB.94.201201.">11</a>]</span> .</p>
+described in ref <span class="bibtex-citation" id="id4">[<a class="reference internal" href="../intro/refers.html#id12" title="Jin-Jian Zhou and Marco Bernardi. Ab initio electron mobility and polar phonon scattering in gaas. Phys. Rev. B, 94:201201, Nov 2016. URL: https://link.aps.org/doi/10.1103/PhysRevB.94.201201, doi:10.1103/PhysRevB.94.201201.">11</a>]</span> .</p>
 <p>Here, we compute the long-range (polar) and short-range (nonpolar) contributions separately,
 using q-point importance sampling based on the Cauchy distribution. In the final step, the total
 mobility is obtained by combining the calculated scattering rates from both polar and nonpolar parts.</p>
@@ -622,7 +644,7 @@ polar/ rmp/ total/
 </pre></div>
 </div>
 <figure class="align-default" id="id8">
-<a class="reference internal image-reference" href="../_images/band_GaAs.png"><img alt="band_GaAs.png" src="../_images/band_GaAs.png" style="width: 450.0px; height: 450.0px;" />
+<a class="reference internal image-reference" href="../_images/band_GaAs.png"><img alt="band_GaAs.png" src="../_images/band_GaAs.png" style="width: 450px; height: 450px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 4:</strong>  The calculated band structures of GaAs. The Fermi level here is calculated according to
@@ -630,7 +652,7 @@ the default electron concentration <span class="math notranslate nohighlight">\(
 </figcaption>
 </figure>
 <figure class="align-default" id="id9">
-<a class="reference internal image-reference" href="../_images/band_GaAs_zoom.png"><img alt="band_GaAs_zoom.png" src="../_images/band_GaAs_zoom.png" style="width: 450.0px; height: 450.0px;" />
+<a class="reference internal image-reference" href="../_images/band_GaAs_zoom.png"><img alt="band_GaAs_zoom.png" src="../_images/band_GaAs_zoom.png" style="width: 450px; height: 450px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 5:</strong>  The zoomed calculated band structures of GaAs, which only contain the fifteenth band.
@@ -652,7 +674,8 @@ q-grid, <strong>QTrans</strong> employs Monte Carlo integration (<code class="do
 Two sampling types are supported: <code class="docutils literal notranslate"><span class="pre">'uniform'</span></code> and <code class="docutils literal notranslate"><span class="pre">'Cauchy'</span></code>.
 In this tutorial, we use <code class="docutils literal notranslate"><span class="pre">MC_sampling:</span> <span class="pre">'Cauchy'</span></code> and set the
 number of q-points to <code class="docutils literal notranslate"><span class="pre">nsamples:</span> <span class="pre">10000</span></code> to reduce computational time. The k-grid is set to 40x40x40.
-Here we use the sparse gradient matrix to speedup the calculations (<code class="docutils literal notranslate"><span class="pre">read_sparse_grad_mat:</span> <span class="pre">True</span></code>).</p>
+Here we use the recommended sparse gradient matrix and explicitly retain
+the default <code class="docutils literal notranslate"><span class="pre">read_sparse_grad_mat:</span> <span class="pre">True</span></code>.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>One can increase the number of random q-points until the electron-phonon scattering rate is fully
@@ -679,11 +702,11 @@ input-polar.yaml ref/
 </div>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-polar.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;conductivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'conductivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">19</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
@@ -715,8 +738,8 @@ input-polar.yaml ref/
 <span class="nt">conductivity</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">over_band_edge</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.2</span>
 <span class="w">  </span><span class="nt">ncarrier</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">10000000000000000</span>
-<span class="w">  </span><span class="nt">MC_sampling</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;Cauchy&#39;</span>
-<span class="w">  </span><span class="nt">polar_split</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;polar&#39;</span>
+<span class="w">  </span><span class="nt">MC_sampling</span><span class="p">:</span><span class="w"> </span><span class="s">'Cauchy'</span>
+<span class="w">  </span><span class="nt">polar_split</span><span class="p">:</span><span class="w"> </span><span class="s">'polar'</span>
 <span class="w">  </span><span class="nt">nsamples</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">10000</span>
 </pre></div>
 </div>
@@ -761,11 +784,11 @@ input-rmp.yaml ref/
 <p>Launch the <strong>QTrans</strong> calculation with:</p>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-rmp.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;conductivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'conductivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">19</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
@@ -797,8 +820,8 @@ input-rmp.yaml ref/
 <span class="nt">conductivity</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">over_band_edge</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.2</span>
 <span class="w">  </span><span class="nt">ncarrier</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">10000000000000000</span>
-<span class="w">  </span><span class="nt">MC_sampling</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;Cauchy&#39;</span>
-<span class="w">  </span><span class="nt">polar_split</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;rmp&#39;</span>
+<span class="w">  </span><span class="nt">MC_sampling</span><span class="p">:</span><span class="w"> </span><span class="s">'Cauchy'</span>
+<span class="w">  </span><span class="nt">polar_split</span><span class="p">:</span><span class="w"> </span><span class="s">'rmp'</span>
 <span class="w">  </span><span class="nt">nsamples</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">10000</span>
 </pre></div>
 </div>
@@ -834,11 +857,11 @@ input-tot.yaml ref/
 <p>Launch the <strong>QTrans</strong> calculation with:</p>
 <p>The complete <code class="docutils literal notranslate"><span class="pre">input-tot.yaml</span></code> is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;conductivity&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'conductivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">19</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
@@ -869,8 +892,8 @@ input-tot.yaml ref/
 <span class="nt">conductivity</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">over_band_edge</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.2</span>
 <span class="w">  </span><span class="nt">ncarrier</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">10000000000000000</span>
-<span class="w">  </span><span class="nt">polar_rate_path</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;../polar/rate_nk_polar.dat&#39;</span>
-<span class="w">  </span><span class="nt">rmp_rate_path</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;../rmp/rate_nk_rmp.dat&#39;</span>
+<span class="w">  </span><span class="nt">polar_rate_path</span><span class="p">:</span><span class="w"> </span><span class="s">'../polar/rate_nk_polar.dat'</span>
+<span class="w">  </span><span class="nt">rmp_rate_path</span><span class="p">:</span><span class="w"> </span><span class="s">'../rmp/rate_nk_rmp.dat'</span>
 </pre></div>
 </div>
 <div class="highlight-none notranslate"><div class="highlight"><pre><span></span>mpirun -np 8 QTrans_run --config ./input-tot.yaml &gt; k40q10000_tot.out

@@ -8,8 +8,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DOS of Quasiparticle &mdash; QTrans 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=e59714d7" />
-      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=c10d0862" />
       <link rel="stylesheet" type="text/css" href="../_static/style.css?v=1b4ad821" />
 
@@ -19,9 +19,9 @@
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
       <script src="../_static/documentation_options.js?v=8d563738"></script>
-      <script src="../_static/doctools.js?v=9bcbadda"></script>
-      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
-      <script src="../_static/design-tabs.js?v=f930bc37"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -141,14 +141,14 @@ The energy range for the DOS calculation is set from -10 eV to 10 eV via
 Note that this energy range is defined relative to the calculated Fermi level.</p>
 <p>The complete input file is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;dos&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'dos'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">19</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">dos</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">dos_qp</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;electron&#39;</span>
+<span class="w">  </span><span class="nt">dos_qp</span><span class="p">:</span><span class="w"> </span><span class="s">'electron'</span>
 <span class="w">  </span><span class="nt">dos_npoints</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">500</span>
 <span class="w">  </span><span class="nt">dos_mesh_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">20</span><span class="p p-Indicator">,</span><span class="nv">20</span><span class="p p-Indicator">,</span><span class="nv">20</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">dos_smear</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">50.0</span>
@@ -185,7 +185,7 @@ For collinear magnetic materials, the file includes three columns: the energy, s
 The calculated DOS is shown in Figure 1. As can be observed, a larger smearing value results in a smoother DOS
 curve, but it also leads to a loss of fine spectral details.</p>
 <figure class="align-default" id="id3">
-<a class="reference internal image-reference" href="../_images/dos_GaAs.png"><img alt="dos_GaAs.png" src="../_images/dos_GaAs.png" style="width: 600.0px; height: 480.0px;" />
+<a class="reference internal image-reference" href="../_images/dos_GaAs.png"><img alt="dos_GaAs.png" src="../_images/dos_GaAs.png" style="width: 600px; height: 480px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 1:</strong>  Calculated electronic DOS of GaAs using a 20x20x20 k-point grid. The Fermi level is aligned
@@ -212,17 +212,17 @@ The DOS integration itself does not use a smearing kernel. For electronic DOS,
 smearing settings can still affect the reference Fermi-level calculation.
 The complete input file is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;dos&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'dos'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">19</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">tetra_integral</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
 
 <span class="nt">dos</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">dos_qp</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;electron&#39;</span>
+<span class="w">  </span><span class="nt">dos_qp</span><span class="p">:</span><span class="w"> </span><span class="s">'electron'</span>
 <span class="w">  </span><span class="nt">dos_npoints</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">500</span>
 <span class="w">  </span><span class="nt">dos_mesh_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">20</span><span class="p p-Indicator">,</span><span class="nv">20</span><span class="p p-Indicator">,</span><span class="nv">20</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">dos_erange</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">-10</span><span class="p p-Indicator">,</span><span class="nv">10</span><span class="p p-Indicator">]</span>
@@ -270,11 +270,11 @@ The energy range for the DOS calculation is set from 0 to 0.050 eV via
 DOS output uses meV and 1/meV for the energy and DOS, respectively.</p>
 <p>The complete input file is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;dos&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'dos'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">phonon</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">supercell_matrix</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[[</span><span class="nv">3.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">3</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">3</span><span class="p p-Indicator">]]</span>
@@ -282,7 +282,7 @@ DOS output uses meV and 1/meV for the energy and DOS, respectively.</p>
 <span class="w">  </span><span class="nt">force_infos_filename</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../../data/FORCE_SETS</span>
 
 <span class="nt">dos</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">dos_qp</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;phonon&#39;</span>
+<span class="w">  </span><span class="nt">dos_qp</span><span class="p">:</span><span class="w"> </span><span class="s">'phonon'</span>
 <span class="w">  </span><span class="nt">dos_npoints</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">500</span>
 <span class="w">  </span><span class="nt">dos_mesh_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">20</span><span class="p p-Indicator">,</span><span class="nv">20</span><span class="p p-Indicator">,</span><span class="nv">20</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">dos_smear</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span>
@@ -307,7 +307,7 @@ with the following format:</p>
 <p>The first column in the file represents the phonon energy, and the second column contains the calculated DOS.
 The calculated DOS is shown in Figure 2.</p>
 <figure class="align-default" id="id4">
-<a class="reference internal image-reference" href="../_images/dos_Al.png"><img alt="dos_Al.png" src="../_images/dos_Al.png" style="width: 600.0px; height: 480.0px;" />
+<a class="reference internal image-reference" href="../_images/dos_Al.png"><img alt="dos_Al.png" src="../_images/dos_Al.png" style="width: 600px; height: 480px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><strong>Figure 2:</strong>  Calculated phonon DOS of Al using a 20x20x20 q-point grid.</span><a class="headerlink" href="#id4" title="Link to this image"></a></p>
@@ -328,11 +328,11 @@ input-tetra.yaml ref/
 The phonon DOS is integrated without a smearing kernel.
 The complete input file is:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;dos&#39;</span>
+<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'dos'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;./&#39;</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
 
 <span class="nt">phonon</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">supercell_matrix</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[[</span><span class="nv">3.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">3</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">3</span><span class="p p-Indicator">]]</span>
@@ -343,7 +343,7 @@ The complete input file is:</p>
 <span class="w">  </span><span class="nt">tetra_integral</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
 
 <span class="nt">dos</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">dos_qp</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;phonon&#39;</span>
+<span class="w">  </span><span class="nt">dos_qp</span><span class="p">:</span><span class="w"> </span><span class="s">'phonon'</span>
 <span class="w">  </span><span class="nt">dos_npoints</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">500</span>
 <span class="w">  </span><span class="nt">dos_mesh_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">20</span><span class="p p-Indicator">,</span><span class="nv">20</span><span class="p p-Indicator">,</span><span class="nv">20</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">dos_erange</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="nv">0.050</span><span class="p p-Indicator">]</span>
