@@ -18,6 +18,8 @@ def wgauss(x, ngauss:int=0):
         result[x > 200.0] = 1.0
         mask = (x >= -200.0) & (x <= 200.0)
         result[mask] = 1.0 / (1.0 + np.exp(-x[mask]))
+    else:
+        raise ValueError(f"wgauss requires ngauss 0 or -99, got {ngauss}.")
     return result
 
 # ref from QE Modules/w0gauss.f90
@@ -38,8 +40,7 @@ def w0gauss(x, ngauss:int=0):
         return QTcts.SQRT_INVPI * np.exp(-arg) * (2.0 - QTcts.SQRT_2 * x)
 
     if ngauss > 10 or ngauss < 0:
-        print('Higher order smearing of {} is untested and unstable'.format(np.abs(ngauss)))
-        return 0.0
+        raise ValueError(f"w0gauss requires ngauss -99, -1, or 0 through 10, got {ngauss}.")
 
     # Methfessel-Paxton (ngauss >= 1)
     arg = np.fmin(200.0, x * x)

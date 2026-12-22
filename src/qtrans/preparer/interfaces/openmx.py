@@ -15,7 +15,6 @@ import torch
 class _OpenMXMixin:
     def _gather_HS_from_json(self, json_path:str, atomic_numbers, basis_def, with_S:bool=False):
         with open(json_path,'r') as f_HS_tmp:
-            f_HS_tmp = open(json_path)
             data_HS_tmp = json.load(f_HS_tmp)
         pos = np.array(data_HS_tmp['pos'])
         edge_index = np.array(data_HS_tmp['edge_index'])
@@ -24,8 +23,7 @@ class _OpenMXMixin:
         cell_shift = np.array(data_HS_tmp['cell_shift'])
         # Find inverse edge_index
         if len(inv_edge_idx) != len(edge_index[0]):
-            print(f"inverse edge index do not match with edge index in {json_path}")
-            return None
+            raise ValueError(f"Inverse edge count does not match edge count in {json_path}")
         Hon = data_HS_tmp['Hon'][0]
         Hoff = data_HS_tmp['Hoff'][0]
         num_sub_matrix = pos.shape[0] + edge_index.shape[1]
@@ -73,7 +71,6 @@ class _OpenMXMixin:
 
     def _gather_HS_from_json_collinear(self, json_path:str, atomic_numbers, basis_def, with_S:bool=False):
         with open(json_path,'r') as f_HS_tmp:
-            f_HS_tmp = open(json_path)
             data_HS_tmp = json.load(f_HS_tmp)
         pos = np.array(data_HS_tmp['pos'])
         edge_index = np.array(data_HS_tmp['edge_index'])
@@ -82,8 +79,7 @@ class _OpenMXMixin:
         cell_shift = np.array(data_HS_tmp['cell_shift'])
         # Find inverse edge_index
         if len(inv_edge_idx) != len(edge_index[0]):
-            print(f"inverse edge index do not match with edge index in {json_path}")
-            return None
+            raise ValueError(f"Inverse edge count does not match edge count in {json_path}")
         Hon_u = data_HS_tmp['Hon'][0]
         Hoff_u = data_HS_tmp['Hoff'][0]
         Hon_d = data_HS_tmp['Hon'][1]
@@ -139,7 +135,6 @@ class _OpenMXMixin:
 
     def _gather_HS_from_json_nc(self, json_path:str, atomic_numbers, basis_def, with_S:bool=False, with_L:bool=False):
         with open(json_path,'r') as f_HS_tmp:
-            f_HS_tmp = open(json_path)
             data_HS_tmp = json.load(f_HS_tmp)
         pos = np.array(data_HS_tmp['pos'])
         edge_index = np.array(data_HS_tmp['edge_index'])
@@ -153,8 +148,7 @@ class _OpenMXMixin:
         cell_shift = np.array(data_HS_tmp['cell_shift'])
         # Find inverse edge_index
         if len(inv_edge_idx) != len(edge_index[0]):
-            print(f"inverse edge index do not match with edge index in {json_path}")
-            return None
+            raise ValueError(f"Inverse edge count does not match edge count in {json_path}")
         num_sub_matrix = pos.shape[0] + edge_index.shape[1]
         Hks = np.zeros((num_sub_matrix, 4, self.nao_max**2))   
         iHks = np.zeros((num_sub_matrix, 3, self.nao_max**2))
@@ -264,11 +258,11 @@ class _OpenMXMixin:
                 spin_vec[is_magnetic, :] = magmoms[is_magnetic, :] / spin_length[is_magnetic][:, None]
                 spin_length = average_close_values(spin_length, self.moment_similar_tolerence)
         except Exception as e:
-            print(f"Fail to read the OpenMX \'.out\' file in {folder} : {e}")
+            print(f"Failed to read the OpenMX '.out' file in {folder}: {e}", flush=True)
             return None
         max_niter = int(max_niter * self.converge_step_ratio)
         if niter_scf > max_niter:
-            print(f"The number of self-consistent iterations is excessive in {folder}: {niter_scf} over {max_niter}")
+            print(f"The number of self-consistent iterations is excessive in {folder}: {niter_scf} over {max_niter}", flush=True)
             return None
         # read Hamiltonian and overlap matrix
         os.chdir(folder)
@@ -285,8 +279,7 @@ class _OpenMXMixin:
                 hamiltonian_imag = H['imag']
             os.remove(HS_json_path)
         except Exception as e:
-            print(f"Failed to load Hamiltonian and overlap matrix from {f_HSout}")
-            print(e)
+            print(f"Failed to load Hamiltonian and overlap matrix from {f_HSout}: {e}", flush=True)
             return None
 
         graph_tmp = Data(z=torch.LongTensor(atomic_numbers),
@@ -337,8 +330,7 @@ class _OpenMXMixin:
                     hamiltonian_imag0 = H0['imag']
                 os.remove(HS_json_path)
             except Exception as e:
-                print(f"Failed to load non-scf Hamiltonian matrix from {f_nonscf}")
-                print(e)
+                print(f"Failed to load non-scf Hamiltonian matrix from {f_nonscf}: {e}", flush=True)
                 return None
             if self.spinor_mode == 'nc':
                 graph_tmp['Hon0'] = torch.FloatTensor(hamiltonian_real0[:len(atomic_numbers)])
@@ -387,7 +379,7 @@ class _OpenMXMixin:
                 spin_vec[is_magnetic, :] = magmoms[is_magnetic, :] / spin_length[is_magnetic][:, None]
                 spin_length = average_close_values(spin_length, self.moment_similar_tolerence)
         except Exception as e:
-            print(f"Fail to read the OpenMX input file in {folder} : {e}")
+            print(f"Failed to read the OpenMX input file in {folder}: {e}", flush=True)
             return None
         # read non-scf Hamiltonian
         os.chdir(folder)
@@ -403,8 +395,8 @@ class _OpenMXMixin:
                 hamiltonian_real0 = H0['real']
                 hamiltonian_imag0 = H0['imag']
             os.remove(HS_json_path)
-        except:
-            print(f"Failed to load Hamiltonian and overlap matrix from {f_nonscf}")
+        except Exception as e:
+            print(f"Failed to load Hamiltonian and overlap matrix from {f_nonscf}: {e}", flush=True)
             return None
         
         graph_tmp = Data(z=torch.LongTensor(atomic_numbers),

@@ -5,6 +5,7 @@ import traceback
 import numpy as np
 
 from qtrans.core.constants import QTcts
+from qtrans.parallel.mpi import local_stage
 
 from .anisotropic_fbw import AnisotropicFBWSolver
 from .anisotropic_fsr import AnisotropicFSRSolver
@@ -55,11 +56,6 @@ class EliashbergRunner:
             self.calculator.soc_switch
             or self.calculator.spinor_mode in ("nc", "collinear")
         ):
-            if self.calculator.rank == 0:
-                print(
-                    "Eliashberg scalar-singlet solving is unavailable for SOC, "
-                    "non-collinear, or collinear magnetic calculations."
-                )
             raise NotImplementedError(
                 "Eliashberg equation solving currently supports only non-magnetic, "
                 "non-SOC calculations."
@@ -157,8 +153,9 @@ class EliashbergRunner:
         alpha2f = None
         if approximation == EliashbergApproximation.ISOTROPIC_FSR:
             frequencies, alpha2f = self.calculator.eliashberg_spectrum_cal()
-            if self.calculator.rank == 0:
-                self.calculator._write_a2f_spectrum(frequencies, alpha2f)
+            with local_stage(self.calculator.comm, "Isotropic spectrum writing"):
+                if self.calculator.rank == 0:
+                    self.calculator._write_a2f_spectrum(frequencies, alpha2f)
             if np.asarray(alpha2f).ndim == 2:
                 alpha2f = np.sum(alpha2f, axis=0)
 

@@ -17,6 +17,16 @@ def validate_int(value, name):
     return value
 
 
+def validate_gauss_type(value, name, needs_occupations=False):
+    """Check the delta kernel and, where used, its integrated occupation."""
+    validate_int(value, name)
+    if value not in (-99, -1) and not 0 <= value <= 10:
+        raise ValueError(f"{name} must be -99, -1, or 0 through 10, got {value}.")
+    if needs_occupations and value not in (0, -99):
+        raise ValueError(f"Fermi-level searches require {name} 0 or -99, got {value}.")
+    return value
+
+
 def validate_positive_int(value, name):
     _check_type(value, int, name)
     if value <= 0:

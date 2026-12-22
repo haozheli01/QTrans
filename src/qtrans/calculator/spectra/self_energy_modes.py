@@ -11,7 +11,7 @@ import numpy as np
 
 from qtrans.core.constants import QTcts
 from qtrans.core.defaults import calculator_default_parameters
-from qtrans.core.errors import InputParameterError
+from qtrans.core.errors import InputParameterError, format_rank_errors
 from qtrans.core.validators import validate_bool
 
 
@@ -68,12 +68,12 @@ def mode_collective_stage(calculator, stage):
     try:
         yield
     except Exception as error:
-        failure = f'rank {calculator.rank}: {type(error).__name__}: {error}'
+        failure = f'{type(error).__name__}: {error}'
     comm = calculator.comm
     failures = [failure] if comm is None else comm.allgather(failure)
-    failures = [item for item in failures if item is not None]
-    if failures:
-        raise RuntimeError(f'Electron self-energy modes ({stage}): ' + '; '.join(failures))
+    details = format_rank_errors(failures)
+    if details:
+        raise RuntimeError(f'Electron self-energy modes ({stage}): {details}')
 
 
 def mode_output_path(calculator):

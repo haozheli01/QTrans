@@ -1,8 +1,10 @@
 """QTrans parallel.mpi helpers."""
 
+from contextlib import contextmanager
 from mpi4py import MPI
 from mpi4py.MPI import Intracomm
 from qtrans.core.constants import QTcts
+from qtrans.core.errors import format_rank_errors
 from typing import Any
 from typing import List
 from typing import Sequence
@@ -13,6 +15,25 @@ try:
     import resource
 except ImportError:
     resource = None
+
+
+@contextmanager
+def local_stage(comm, name):
+    """Synchronize local errors before the next collective. Enter on every rank.
+
+    Only use around work without internal MPI collectives.
+    """
+    if comm is None or comm.Get_size() == 1:
+        yield
+        return
+    error = None
+    try:
+        yield
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+    if comm.allreduce(error is not None, op=MPI.LOR):
+        details = format_rank_errors(comm.allgather(error))
+        raise RuntimeError(f"{name} failed:\n{details}")
 
 
 def barrier_ranks(comm:Union[Intracomm, None]):

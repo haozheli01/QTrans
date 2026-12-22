@@ -26,8 +26,6 @@
 #define UTILS_INV_SQRT_2 0.7071067811865475
 #define UTILS_SQRT_2 1.4142135623730951
 
-#define TRACE printf("Executing line %d in file %s\n", __LINE__, __FILE__);
-
 double w0gauss(double *x, int *ngauss, double *result, double *arg)
 {
     *result = 0.0;
@@ -49,7 +47,8 @@ double w0gauss(double *x, int *ngauss, double *result, double *arg)
     }
     else if (*ngauss > 10 || *ngauss < 0)
     {
-        printf("Higher order smearing of %d is untested and unstable\n", abs(*ngauss));
+        /* Public entry points validate the selector before entering OpenMP. */
+        *result = NAN;
     }
     else
     {

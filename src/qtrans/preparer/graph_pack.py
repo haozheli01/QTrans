@@ -1,6 +1,7 @@
 """Mechanically extracted QTrans methods."""
 
 from qtrans.core.constants import QTcts
+from qtrans.core.errors import format_rank_errors
 from qtrans.data.basis import basis_def_dicts
 from qtrans.io.filesystem import check_path_exist
 from qtrans.io.phonon import write_force_constants_h5
@@ -65,11 +66,11 @@ class _GraphPackMixin:
                 if not (graph_tmp is None):
                     graphs_local[self.data_folders_index_local[ifolder]] = graph_tmp
         except Exception as exc:
-            local_error = f"rank {self.rank}, folder {each}: {type(exc).__name__}: {exc}"
+            local_error = f"folder {each}: {type(exc).__name__}: {exc}"
         errors = self.comm.allgather(local_error) if self.comm is not None else [local_error]
-        if any(error is not None for error in errors):
-            raise RuntimeError("graph-pack failed before graph gather:\n" +
-                               '\n'.join(error for error in errors if error is not None))
+        details = format_rank_errors(errors)
+        if details:
+            raise RuntimeError("graph-pack failed before graph gather:\n" + details)
 
         graphs_all = gather_to_rank_root(graphs_local, self.comm, root=0)
         if self.rank == 0:

@@ -11,6 +11,7 @@ from qtrans.core.logging import log
 from qtrans.core.logging import print_banner
 from qtrans.core.validators import validate_bool
 from qtrans.core.validators import validate_existed_dir
+from qtrans.core.validators import validate_gauss_type
 from qtrans.core.validators import validate_int
 from qtrans.core.validators import validate_int_list
 from qtrans.core.validators import validate_non_negative_num
@@ -23,7 +24,8 @@ from qtrans.core.validators import validate_positive_num
 from qtrans.core.validators import validate_readable_path
 from qtrans.core.validators import validate_str_list
 from qtrans.data.basis import basis_def_dicts
-from qtrans.io.filesystem import check_path_exist
+from qtrans.io.filesystem import ensure_shared_directory
+from qtrans.parallel.mpi import local_stage
 import numpy as np
 import os
 import phonopy
@@ -41,7 +43,8 @@ class _ConfigMixin:
                 f"The calculation mode {self.cal_mode} is not supported."
             )
 
-        self._set('graph_data_path_uc', validate_readable_path, 'basic', 5003)
+        with local_stage(self.comm, "Graph input validation"):
+            self._set('graph_data_path_uc', validate_readable_path, 'basic', 5003)
 
         VALID_HAM_TYPES = {'openmx', 'siesta', 'honpas', 'abacus'}
         if self.Ham_type not in VALID_HAM_TYPES:
@@ -61,15 +64,13 @@ class _ConfigMixin:
 
         self.outdir = os.path.abspath(self.outdir)
         try:
-            check_path_exist(self.outdir, check_type='dir', create_if_missing=True)
-        except Exception:
-            raise InputParameterError(
-                5006, 'basic', 'outdir',
-                f"The specified output directory '{self.outdir}' is not accessible or cannot be created."
-            )
+            ensure_shared_directory(self.outdir, self.comm, announce=True)
+        except OSError as exc:
+            raise InputParameterError(5006, 'basic', 'outdir', exc) from exc
 
         try:
-            self._load_graph_data_uc()
+            with local_stage(self.comm, "Graph loading"):
+                self._load_graph_data_uc()
         except Exception as e:
             raise InputParameterError(
                 5003, 'basic', 'graph_data_path_uc',
@@ -282,7 +283,10 @@ class _ConfigMixin:
                 raise InputParameterError(5081, 'dispersion', 'disp_renormalize', f"Renormalization is not implemented for calculation mode {disp_source}.")
         if self.disp_lambda:
             if disp_source == 'phonon':
-                log(f"Calculating {disp_source} dispersion relation with lambda.", rank=self.rank)
+                if self.disp_renormalize:
+                    log("Ignoring disp_lambda because disp_renormalize takes precedence.", rank=self.rank)
+                else:
+                    log(f"Calculating {disp_source} dispersion relation with lambda.", rank=self.rank)
             else:
                 raise InputParameterError(5082, 'dispersion', 'disp_lambda', f"Lambda calculation is not implemented for calculation mode {disp_source}.")
 
@@ -361,7 +365,7 @@ class _ConfigMixin:
         self._set('dos_erange', validate_num_list, 'dos', 5103, 2)
         self._set('dos_mesh_size', validate_positive_int_list, 'dos', 5104, 3)
         self._set('dos_smear', validate_positive_num, 'dos', 5105)
-        self._set('dos_gauss_type', validate_int, 'dos', 5106)
+        self._set('dos_gauss_type', validate_gauss_type, 'dos', 5106, self.dos_qp == 'electron')
 
         self.dos_erange = np.array(self.dos_erange, dtype=float) * QTcts.EVtoHARTREE
         self.dos_smear *= QTcts.MEVtoHARTREE
@@ -441,7 +445,7 @@ class _ConfigMixin:
                     else:
                         raise InputParameterError(5144, 'epc', 'LRC_taylor_order', "The LRC_taylor_order = 1 is supported only for non-magnetic systems without SOC.")
 
-    def _initial_transport(self):
+    def _initial_transport(self, *, needs_occupations=True):
         """
         Initialize transport block.
         """
@@ -452,7 +456,7 @@ class _ConfigMixin:
         self._set('temperature',        validate_positive_num,      'transport', 5187)
         self._set('smeark',             validate_positive_num,      'transport', 5189)
         self._set('smearq',             validate_positive_num,      'transport', 5190)
-        self._set('gauss_type',         validate_int,               'transport', 5191)
+        self._set('gauss_type',         validate_gauss_type,        'transport', 5191, needs_occupations)
         self._set('e_thr',              validate_positive_num,      'transport', 5192)
         self._set('is_hole',            validate_bool,              'transport', 5193)
         self._set('mode_resolved',      validate_bool,              'transport', 5194)
@@ -824,7 +828,7 @@ class _ConfigMixin:
                 print_banner('Breakdown Calculation')
             self._init_scattering_blocks(config)
             self._parse_input_optional(config=config, block_name='transport')
-            self._initial_transport()
+            self._initial_transport(needs_occupations=False)
             self._parse_input_optional(config=config, block_name='breakdown')
             self._initial_breakdown()
             config.pop('transport', 0)
@@ -846,8 +850,10 @@ class _ConfigMixin:
                 print_banner('Superconductivity Calculation')
             self._parse_input_optional(config=config, block_name='transport')
             self._init_scattering_blocks(config)
-            self._initial_transport()
             self._parse_input_optional(config=config, block_name='superconductivity')
+            cached = (self.read_sparse_grad_mat and self.epc_restart
+                      and os.path.isfile(os.path.join(self.outdir, 'epc_strengths_restart.npz')))
+            self._initial_transport(needs_occupations=not cached)
             self._initial_superconductivity()
             config.pop('transport', 0)
             config.pop('superconductivity', 0)
@@ -857,8 +863,10 @@ class _ConfigMixin:
                 print_banner('Pomega Calculation')
             self._parse_input_optional(config=config, block_name='transport')
             self._init_scattering_blocks(config)
-            self._initial_transport()
             self._parse_input_optional(config=config, block_name='pomega')
+            cached = (self.pomega_restart
+                      and os.path.isfile(os.path.join(self.outdir, 'Pomega_restart.npz')))
+            self._initial_transport(needs_occupations=not cached)
             self._initial_pomega()
             config.pop('transport', 0)
             config.pop('pomega', 0)
@@ -881,7 +889,7 @@ class _ConfigMixin:
             self._initial_dispersion()
             if self.disp_renormalize:
                 self._parse_input_optional(config=config, block_name='transport')
-                self._initial_transport()
+                self._initial_transport(needs_occupations=not self.band_grid_mode)
                 self._init_scattering_blocks(config)
                 self._parse_input_optional(config=config, block_name='self-energy')
                 self._initial_self_energy()
@@ -889,7 +897,7 @@ class _ConfigMixin:
                 config.pop('self-energy', 0)
             elif self.disp_nesting:
                 self._parse_input_optional(config=config, block_name='transport')
-                self._initial_transport()
+                self._initial_transport(needs_occupations=not self.band_grid_mode)
                 config.pop('transport', 0)
             config.pop('dispersion', 0)
 
@@ -900,23 +908,17 @@ class _ConfigMixin:
             self._initial_phonon()
             self._parse_input_optional(config=config, block_name='dispersion')
             self._initial_dispersion()
-            if self.disp_renormalize:
+            if self.disp_renormalize or self.disp_lambda:
                 self._parse_input_optional(config=config, block_name='epc')
                 self._initial_epc()
                 self._parse_input_optional(config=config, block_name='transport')
                 self._initial_transport()
+                config.pop('epc', 0)
+                config.pop('transport', 0)
+            if self.disp_renormalize:
                 self._parse_input_optional(config=config, block_name='self-energy')
                 self._initial_self_energy()
-                config.pop('epc', 0)
-                config.pop('transport', 0)
                 config.pop('self-energy', 0)
-            if self.disp_lambda:
-                self._parse_input_optional(config=config, block_name='epc')
-                self._initial_epc()
-                self._parse_input_optional(config=config, block_name='transport')
-                self._initial_transport()
-                config.pop('epc', 0)
-                config.pop('transport', 0)
             config.pop('phonon', 0)
             config.pop('dispersion', 0)
 

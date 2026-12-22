@@ -1,6 +1,27 @@
 """QTrans exception types."""
 
 
+def format_rank_errors(errors):
+    """Group identical errors from a single MPI operation by reporting rank."""
+    groups = {}
+    for rank, error in enumerate(errors):
+        if error is not None:
+            groups.setdefault(error, []).append(rank)
+    messages = []
+    for error, ranks in groups.items():
+        ranges = []
+        start = end = ranks[0]
+        for rank in ranks[1:]:
+            if rank != end + 1:
+                ranges.append(str(start) if start == end else f"{start}-{end}")
+                start = rank
+            end = rank
+        ranges.append(str(start) if start == end else f"{start}-{end}")
+        label = "rank" if len(ranks) == 1 else "ranks"
+        messages.append(f"{label} {','.join(ranges)}: {error}")
+    return "\n".join(messages)
+
+
 class InputParameterError(Exception):
     """
     Exception raised for errors in the input parameters.

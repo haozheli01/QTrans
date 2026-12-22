@@ -6,6 +6,32 @@ from typing import Tuple
 from typing import Union
 import os
 
+from qtrans.core.logging import log
+
+
+def ensure_shared_directory(path, comm=None, *, announce=False):
+    """Create a shared output directory on root and report failures to all ranks."""
+    error = None
+    if comm is None or comm.Get_rank() == 0:
+        try:
+            directory = Path(path)
+            try:
+                directory.mkdir(parents=True)
+            except FileExistsError:
+                if not directory.is_dir():
+                    raise
+            else:
+                if announce:
+                    log(f"Directory did not exist — created: {directory}", flush=True)
+            if not os.access(directory, os.W_OK | os.X_OK):
+                raise PermissionError(f"Cannot write to directory: {directory}")
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+    if comm is not None:
+        error = comm.bcast(error, root=0)
+    if error is not None:
+        raise OSError(error)
+
 
 def check_path_exist(
     path: str,
@@ -59,7 +85,6 @@ def check_path_exist(
             is_exist = True
         elif create_if_missing:
             path_obj.mkdir(parents=True, exist_ok=True)
-            print(f"Directory did not exist — created: {path}")
             is_exist = True
     else:
         if path_obj.is_file():

@@ -15,11 +15,13 @@ from qtrans.data.basis import basis_def_dicts
 from qtrans.io.abacus import read_abacus_input
 from qtrans.io.abacus import write_abacus_input
 from qtrans.io.filesystem import check_path_exist
+from qtrans.io.filesystem import ensure_shared_directory
 from qtrans.io.openmx import read_openmx_input
 from qtrans.io.openmx import write_openmx_input
 from qtrans.io.structure import read_structure_from_graph_data
 from qtrans.io.structure import read_xsf
 from qtrans.numerics.arrays import average_close_values
+from qtrans.parallel.mpi import local_stage
 from qtrans.preparer.registry import PREPARATION_MODES
 import copy
 import glob
@@ -47,48 +49,41 @@ class _PreparerConfigMixin:
         else:
             raise InputParameterError(1001, 'basic')
         
-        # Processing different block accroding to the prep_mode
-        if self.prep_mode == 'vasp-ph':
-            if self.rank == 0:
-                print_banner('VASP Phonon Preparation')
+        banners = {
+            'vasp-ph': 'VASP Phonon Preparation',
+            'grad-epc': 'EPC Gradient Matrix Preparation',
+            'graph-pack': 'Graph Data Packing',
+        }
+        print_banner(banners[self.prep_mode], rank=self.rank)
+        with local_stage(self.comm, "Material input"):
             self._parse_input_optional(config, "software_path")
             self._initial_software_path()
             self._parse_input_optional(config, "material")
             self._initial_material()
+        config.pop('software_path', None)
+        config.pop('material', None)
+
+        if self.prep_mode in ('vasp-ph', 'grad-epc'):
             self._parse_input_optional(config, "scf_params")
             self._initial_scf_params()
+            config.pop('scf_params', None)
+
+        if self.prep_mode == 'vasp-ph':
             self._parse_input_optional(config, "phonon_prep")
-            self._initial_phonon_prep()
-            config.pop('software_path', 0)
-            config.pop('material', 0 )
-            config.pop('scf_params', 0)
+            with local_stage(self.comm, "Phonon input"):
+                self._initial_phonon_prep()
             config.pop('phonon_prep', 0)
         elif self.prep_mode == 'grad-epc':
-            if self.rank == 0:
-                print_banner('EPC Gradient Matrix Preparation')
-            self._parse_input_optional(config, "software_path")
-            self._initial_software_path()
-            self._parse_input_optional(config, "material")
-            self._initial_material()
-            self._parse_input_optional(config, "scf_params")
-            self._initial_scf_params()
             self._parse_input_optional(config, "grad_epc")
-            self._initial_grad_epc()
-            config.pop('software_path', 0)
-            config.pop('material', 0 )
-            config.pop('scf_params', 0)
+            if self.graph_data_sc_path:
+                with local_stage(self.comm, "Gradient input"):
+                    self._initial_grad_epc()
+            else:
+                self._initial_grad_epc()
             config.pop('grad_epc', 0)
         elif self.prep_mode == 'graph-pack':
-            if self.rank == 0:
-                print_banner('Graph Data Packing')
-            self._parse_input_optional(config, "software_path")
-            self._initial_software_path()
-            self._parse_input_optional(config, "material")
-            self._initial_material()
             self._parse_input_optional(config, "graph_pack")
             self._initial_graph_pack()
-            config.pop('software_path', 0)
-            config.pop('material', 0 )
             config.pop('graph_pack', 0)
 
         if self.rank == 0: 
@@ -104,11 +99,10 @@ class _PreparerConfigMixin:
         """
         config_basic = config['basic']
         self.prep_mode = config_basic['prep_mode'].lower()
-        self.outdir = config_basic['outdir']
-        check_path_exist(self.outdir, check_type="dir", create_if_missing=True)
-        self.outdir = os.path.abspath(self.outdir)
+        self.outdir = os.path.abspath(config_basic['outdir'])
         if self.prep_mode not in PREPARATION_MODES:
             raise InputParameterError(1002, 'basic', 'prep_mode')
+        ensure_shared_directory(self.outdir, self.comm, announce=True)
 
     def _parse_input_optional(self, config:dict, block_name:str):
         """
@@ -276,8 +270,7 @@ class _PreparerConfigMixin:
                 elif self.spinor_mode == 'none':
                     self.magmoms_uc = magmoms_uc
             except Exception as e:
-                print(e)
-                raise InputParameterError(1003, "material", "struct_path")
+                raise InputParameterError(1003, "material", "struct_path", e) from e
             sga = SpacegroupAnalyzer(self.unitcell, symprec=self.symm_tol)
             sg_symbol = sga.get_space_group_symbol()
             sg_number = sga.get_space_group_number()
@@ -418,8 +411,7 @@ class _PreparerConfigMixin:
                 # in case of wrong index!
                 self.graph_dataset = [graph_data[k] for k in sorted(graph_data)]
             except Exception as e:
-                print(f"QTrans Failed to load graph data: {e}")
-                raise InputParameterError(1011, "grad_epc", "graph_data_sc_path")
+                raise InputParameterError(1011, "grad_epc", "graph_data_sc_path", e) from e
             if self.fd_method == 'forward' and len(self.graph_dataset) != self.natoms_uc*3+1:
                 raise InputParameterError(1011, "grad_epc", "graph_data_sc_path")
             elif self.fd_method == 'central' and len(self.graph_dataset) != self.natoms_uc*3*2+1:
@@ -468,9 +460,9 @@ class _PreparerConfigMixin:
             # make dir <perturb>
             perturb_folder_path = Path(os.path.join(self.outdir, 'perturb'))
             try:
-                perturb_folder_path.mkdir(parents=False, exist_ok=True)
-            except Exception as e:
-                raise RuntimeError(f"Error(3004): Failed to create {perturb_folder_path}: {e}")
+                ensure_shared_directory(perturb_folder_path, self.comm)
+            except OSError as e:
+                raise RuntimeError(f"Error(3004): Failed to create perturbation directory: {e}") from e
 
             # expand cell and save supercell
             sc_atoms_dict = dict()
@@ -654,6 +646,16 @@ class _PreparerConfigMixin:
 
         self.data_folder = self.data_folder.strip()
         self.data_folder = os.path.join(self.data_folder, '')
+        with local_stage(self.comm, "Graph folder selection"):
+            chunks = self._graph_folder_chunks()
+        if self.comm is None:
+            indexed_folders_local = chunks[0]
+        else:
+            indexed_folders_local = self.comm.scatter(chunks, root=0)
+        self.data_folders_index_local = [i for i, _ in indexed_folders_local]
+        self.data_folders_local = [os.path.abspath(folder) for _, folder in indexed_folders_local]
+
+    def _graph_folder_chunks(self):
         if self.rank == 0:
             data_folders = glob.glob(self.data_folder)
             data_folders = natsort.natsorted(data_folders)
@@ -661,7 +663,8 @@ class _PreparerConfigMixin:
             data_folders = self._check_files_for_graph(data_folders)
             nfolders_useful = len(data_folders)
             if nfolders == 0:
-                raise InputParameterError(1013, "graph_pack", "data_folder")
+                raise InputParameterError(1013, "graph_pack", "data_folder",
+                                          f"No folders match {self.data_folder}")
             print(f"Packing {'non-scf' if self.is_pred_graph else 'scf'} graph data {'with' if self.with_nonscf else 'without'} non-scf Hamiltonian.")
             if self.pack_atomic_force:
                 print("Packing also atomic forces into the graph data.")
@@ -671,13 +674,4 @@ class _PreparerConfigMixin:
             chunks = [[] for _ in range(self.rank_size)]
             for i, item in enumerate(indexed_folders):
                 chunks[i % self.rank_size].append(item)
-        else:
-            chunks = None
-        if self.comm is None:
-            indexed_folders_local = chunks[0]
-        else:
-            indexed_folders_local = self.comm.scatter(chunks, root=0)
-        self.data_folders_index_local = [ifolder for (ifolder, _) in indexed_folders_local]
-        self.data_folders_local = [folder for (_, folder) in indexed_folders_local]
-        # convert to abs path
-        self.data_folders_local = [os.path.abspath(each) for each in self.data_folders_local]
+            return chunks

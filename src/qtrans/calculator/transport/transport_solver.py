@@ -3,6 +3,7 @@
 from mpi4py import MPI
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
+from qtrans.io.filesystem import ensure_shared_directory
 from qtrans.numerics.distributions import minus_dfermi
 from typing import List
 import numpy as np
@@ -177,9 +178,7 @@ class _TransportSolverMixin:
 
     def _write_scattering_channel(self, scat_channel:np.ndarray, output_dir:str="scattering_channels"):
         output_dir = os.path.join(self.outdir, output_dir)
-        if self.rank == 0 and not os.path.exists(output_dir):
-            os.makedirs(output_dir)
-        self.comm.Barrier()
+        ensure_shared_directory(output_dir, self.comm)
         filename = f"epc_scat_channel_rank{self.rank}.npy"
         filepath = os.path.join(output_dir, filename)
         np.save(filepath, scat_channel)

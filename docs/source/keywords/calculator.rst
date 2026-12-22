@@ -437,7 +437,9 @@ dos block
    :default: 0
    :block: dos
 
-    Specifies the smearing method for density of states (DOS) calculations.
+    Electronic DOS uses a Fermi-level search and accepts only ``0`` and ``-99``.
+    Broadened phonon DOS also supports ``-1`` and orders ``1`` through ``10``.
+    Unsupported selectors cause a configuration error.
     Read :ref:`tutorials/smearing method <tutorial-smearing>` for more details.
 
 :ref:`Back to top <cal_title_keywords>`
@@ -873,7 +875,9 @@ transport block
    :default: 0
    :block: transport
 
-    The type of gaussian function. Read :ref:`tutorials/Smearing method <tutorial-smearing>`
+    Fermi-level searches require ``0`` or ``-99``. Delta kernels alone also
+    support ``-1`` and orders ``1`` through ``10``. Unsupported selectors
+    cause a configuration error. Read :ref:`tutorials/Smearing method <tutorial-smearing>`
     for more details.
 
 :ref:`Back to top <cal_title_keywords>`

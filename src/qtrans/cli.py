@@ -30,17 +30,35 @@ def _parser(description):
     return parser
 
 
+def _read_config(comm, description, argv):
+    """Only root lets argparse write help/errors or reads the YAML file."""
+    result = None
+    if comm.Get_rank() == 0:
+        try:
+            args = _parser(description).parse_args(argv)
+            result = (None, load_configuration(args.config))
+        except SystemExit as exc:
+            result = (exc.code, None)
+        except Exception as exc:
+            _print_failure(0, exc)
+            result = (1, None)
+    status, config = comm.bcast(result, root=0)
+    if status is not None:
+        raise SystemExit(status)
+    return config
+
+
 def calculator_main(argv=None):
     from mpi4py import MPI
 
-    from .calculator import QTransCalculator
-
-    args = _parser("Run a QTrans calculation.").parse_args(argv)
     comm = MPI.COMM_WORLD
     rank = comm.Get_rank()
+    config = _read_config(comm, "Run a QTrans calculation.", argv)
 
     try:
-        calculator = QTransCalculator(load_configuration(args.config), comm)
+        from .calculator import QTransCalculator
+
+        calculator = QTransCalculator(config, comm)
         calculator.run()
     except Exception as error:
         _print_failure(rank, error)
@@ -50,15 +68,15 @@ def calculator_main(argv=None):
 def preparer_main(argv=None):
     from mpi4py import MPI
 
-    from .preparer import QTransPreparer
-
-    args = _parser("Prepare input data for QTrans.").parse_args(argv)
     comm = MPI.COMM_WORLD
     rank = comm.Get_rank()
+    config = _read_config(comm, "Prepare input data for QTrans.", argv)
     calculator_comm = None if comm.Get_size() == 1 else comm
 
     try:
-        preparer = QTransPreparer(load_configuration(args.config), calculator_comm)
+        from .preparer import QTransPreparer
+
+        preparer = QTransPreparer(config, calculator_comm)
         preparer.run()
     except Exception as error:
         _print_failure(rank, error)

@@ -1,13 +1,13 @@
 """QTrans core.logging helpers."""
 
 from qtrans.core.constants import QTcts
-import sys
 import time
 
 
 def log(message="", rank: int = 0, root: int = 0, **print_kwargs) -> None:
     """Print a message only from the selected root rank."""
     if rank == root:
+        print_kwargs.setdefault("flush", True)
         print(message, **print_kwargs)
 
 
@@ -58,15 +58,21 @@ class time_logger:
         self.start: float = time.perf_counter()
         self.last_time: float = self.start
         self.routine_name: str = routine_name
+        self._last_percent = -1
 
     def step(self, current_cycle: int) -> None:
-        if current_cycle == 0:
+        # Reserve 100% for actual completion, even with a changing estimate.
+        finished = current_cycle >= self.total_cycles
+        percent = 100 if finished else int(current_cycle * 100 // self.total_cycles)
+        if percent <= self._last_percent:
+            return
+        if self._last_percent < 0:
             print(f"Running {self.routine_name}".center(QTcts.LOG_LENGTH, "-"))
+        self._last_percent = percent
 
-        progress = int(current_cycle / self.total_cycles * self.scale)
+        progress = percent * self.scale // 100
         filled = "*" * progress
         remaining = "." * (self.scale - progress)
-        percent = current_cycle / self.total_cycles * 100
 
         now = time.perf_counter()
         elapsed = now - self.start
@@ -74,20 +80,19 @@ class time_logger:
         self.last_time = now
 
         # Use average time per cycle for a more stable estimate
-        if current_cycle > 0:
+        if current_cycle > 0 and not finished:
             avg_time = elapsed / current_cycle
             remaining_time = avg_time * (self.total_cycles - current_cycle)
         else:
             remaining_time = 0.0
 
         print(
-            f"\r{percent:^3.0f}%[{filled}->{remaining}]"
+            f"\r{percent:^3d}%[{filled}->{remaining}]"
             f"[total: {elapsed:.2f}s, step: {step_time:.2f}s, remaining: {remaining_time:.2f}s]",
             end="",
             flush=True,
         )
 
-        if current_cycle >= self.total_cycles:
-            print()  # Move to next line after completion
-            print(f"{self.routine_name} has run successfully!".center(QTcts.LOG_LENGTH, "-"))
-        sys.stdout.flush()
+        if finished:
+            print("\n" + f"{self.routine_name} has run successfully!".center(QTcts.LOG_LENGTH, "-"),
+                  flush=True)

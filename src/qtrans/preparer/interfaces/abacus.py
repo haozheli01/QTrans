@@ -235,7 +235,7 @@ class _AbacusMixin:
             if np.any(inverse_indices == -1):
                 num_missing = np.sum(inverse_indices == -1)
                 warnings.warn(
-                    f"Some edges do not have corresponding inverse edges. "
+                    f"{file_path}: Some edges do not have corresponding inverse edges. "
                     f"Found {num_missing} missing edges, matrix might not be positive definite.",
                     RuntimeWarning
                 )

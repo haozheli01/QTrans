@@ -7,6 +7,7 @@ from qtrans.config import apply_defaults, copy_configuration
 from qtrans.core.defaults import preparer_default_parameters
 from qtrans.core.logging import log
 from qtrans.io.external import get_job_system
+from qtrans.parallel.mpi import local_stage
 from qtrans.preparer.registry import resolve_preparation
 
 
@@ -86,7 +87,10 @@ class _PreparerLifecycleMixin:
         Run QTrans preparation in terms of the prep_mode.
         """
         action = resolve_preparation(self, self.prep_mode)
-        if action is not None:
+        if self.prep_mode == 'vasp-ph':
+            with local_stage(self.comm, "VASP input generation"):
+                action()
+        elif action is not None:
             action()
 
         if self.rank == 0:

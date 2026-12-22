@@ -55,7 +55,8 @@ class _LifecycleMixin:
                   If None, runs in single-process mode.
         """
         if config is None:
-            print("This is QTransCalculator\nRun 'QTrans_run --config config.yaml'.")
+            log("This is QTransCalculator\nRun 'QTrans_run --config config.yaml'.",
+                rank=comm.Get_rank() if comm is not None else 0)
             return
 
         # parallelization
