@@ -1,5 +1,7 @@
 """Mechanically extracted QTrans methods."""
 
+from fractions import Fraction
+
 from phonopy.structure.atoms import atom_data
 from qtrans.calculator.registry import CALCULATION_MODES
 from qtrans.calculator.spectra.self_energy_modes import validate_mode_configuration
@@ -29,6 +31,25 @@ from qtrans.parallel.mpi import local_stage
 import numpy as np
 import os
 import phonopy
+
+
+def _mu_scan_values(value, name):
+    """Include the upper bound only when a whole number of decimal steps reaches it."""
+    # Retain NumPy precision and avoid coercing booleans in mixed lists to numbers.
+    items = value if isinstance(value, np.ndarray) else np.asarray(value, dtype=object)
+    if items.shape != (3,):
+        raise ValueError(f"{name} must be [start, stop, step].")
+    for item in items:
+        if (isinstance(item, (bool, np.bool_))
+                or not isinstance(item, (int, float, np.integer, np.floating))
+                or not np.isfinite(float(item))):
+            raise ValueError(f"{name} requires finite numbers.")
+
+    start, stop, step = (Fraction(str(item)) for item in items)
+    if start < 0 or stop <= start or step <= 0:
+        raise ValueError(f"{name} must satisfy 0 <= start < stop and step > 0.")
+    count = (stop - start) // step + 1
+    return np.fromiter((start + i * step for i in range(count)), dtype=float, count=count)
 
 
 class _ConfigMixin:
@@ -586,7 +607,7 @@ class _ConfigMixin:
                 "Choose one of {}.".format(', '.join(sorted(valid_approximations)))
             )
 
-        self._set('mus',                   validate_numpy_array,  'superconductivity', 5241, (3,), float)
+        self._set('mus',                   _mu_scan_values,       'superconductivity', 5241)
         self._set('omega_range',           validate_numpy_array,  'superconductivity', 5242, (2,), float)
         self._set('omega_step',            validate_positive_num, 'superconductivity', 5243)
         self._set('epc_restart',           validate_bool,         'superconductivity', 5246)
@@ -617,11 +638,6 @@ class _ConfigMixin:
                 "omega_step must be finite and positive."
             )
 
-        if self.mus[0] < 0.0 or self.mus[1] <= self.mus[0] or self.mus[2] <= 0.0:
-            raise InputParameterError(
-                5241, 'superconductivity', 'mus',
-                "mus must be [start, stop, step] with 0 <= start < stop and step > 0."
-            )
         if (
             self.temperature_range[0] <= 0.0
             or self.temperature_range[1] <= self.temperature_range[0]
@@ -645,12 +661,6 @@ class _ConfigMixin:
                         'superconductivity', 5260
                     )
 
-        self.mus = np.arange(self.mus[0], self.mus[1], self.mus[2])
-        if self.mus.size == 0:
-            raise InputParameterError(
-                5241, 'superconductivity', 'mus',
-                "The requested mu_star scan is empty."
-            )
         self.omega_range *= QTcts.MEVtoHARTREE
         self.omega_step *= QTcts.MEVtoHARTREE
         self.temperature_range *= QTcts.KELVINtoHARTREE
@@ -666,7 +676,6 @@ class _ConfigMixin:
         self._set('omega_range', validate_numpy_array,  'pomega', 5441, (2,), float)
         self._set('omega_step',  validate_positive_num, 'pomega', 5442)
 
-        self.mus = np.arange(self.mus[0], self.mus[1], self.mus[2])
         self.omega_range *= QTcts.MEVtoHARTREE
         self.omega_step *= QTcts.MEVtoHARTREE
 

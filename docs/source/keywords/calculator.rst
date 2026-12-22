@@ -1113,8 +1113,14 @@ superconductivity block
    :default: [0.05, 0.25, 0.01]
    :block: superconductivity
 
-    The effective Coulomb potentials in Allen-Dynes formula.
-    Should be given as **[min, max, step]**.
+    Dimensionless Coulomb pseudopotentials :math:`\mu^*` for the Allen-Dynes
+    formula. Supply ``[start, stop, step]`` as three finite numbers with
+    ``0 <= start < stop`` and ``step > 0``.
+
+    The grid includes ``stop`` only when a whole number of steps reaches it
+    in decimal arithmetic. For example, ``[0.10, 0.20, 0.05]`` gives 0.10,
+    0.15 and 0.20, while ``[0.10, 0.19, 0.05]`` gives 0.10 and 0.15.
+    The default grid contains 21 values from 0.05 through 0.25.
 
 :ref:`Back to top <cal_title_keywords>`
 
