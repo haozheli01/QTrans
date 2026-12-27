@@ -8,6 +8,7 @@ from qtrans.config import apply_defaults, copy_configuration
 from qtrans.core.defaults import calculator_default_parameters
 from qtrans.core.errors import InputParameterError
 from qtrans.core.logging import log
+from qtrans.core.timing import JobTimer, section, timed_run
 from qtrans.io.external import get_job_system
 
 
@@ -44,7 +45,7 @@ class _LifecycleMixin:
         """
         print(logo)
 
-    def __init__(self, config: dict = None, comm=None):
+    def __init__(self, config: dict = None, comm=None, *, _timer=None):
         """
         Initialize QTrans calculator.
 
@@ -60,6 +61,9 @@ class _LifecycleMixin:
             return
 
         # parallelization
+        self._timer = _timer or JobTimer(comm)
+        if _timer is None:
+            self._timer.announce()
         self.comm:MPI.Intracomm = comm
 
         if self.comm is None:
@@ -80,18 +84,19 @@ class _LifecycleMixin:
         if self.rank == 0:
             self.__logo__()
             self.scheduler = get_job_system()
-            print(f"Running QTrans using {self.rank_size} cores across {self.nnodes} nodes using {self.scheduler.upper()} scheduler.\n")
+            print(f"Running QTrans using {self.rank_size} MPI ranks across {self.nnodes} nodes using {self.scheduler.upper()} scheduler.\n")
             
         # load default parameters
-        try:
-            apply_defaults(self, calculator_default_parameters)
-        except Exception as e:
-            raise RuntimeError(f"Error(9999): Fail to load default configuration.\n{e}")
-        # read input
-        try:
-            self._parse_input(config=copy_configuration(config))
-        except Exception as e:
-            raise RuntimeError(f"Fail to load configuration.\n{e}")
+        with self._timer.active(self), section("Initialization", "_parse_input"):
+            try:
+                apply_defaults(self, calculator_default_parameters)
+            except Exception as e:
+                raise RuntimeError(f"Error(9999): Fail to load default configuration.\n{e}")
+            # read input
+            try:
+                self._parse_input(config=copy_configuration(config))
+            except Exception as e:
+                raise RuntimeError(f"Fail to load configuration.\n{e}")
 
     def _set(self, name, validator, block, error_code, *args):
         try:
@@ -99,6 +104,7 @@ class _LifecycleMixin:
         except Exception as e:
             raise InputParameterError(error_code, block, name, e)
 
+    @timed_run
     def run(self):
         """
         Run QTrans in terms of the cal_mode.
@@ -106,13 +112,12 @@ class _LifecycleMixin:
         action = resolve_calculation(self, self.cal_mode)
         if action:
             try:
-                action()
+                with section(self.cal_mode, action.__name__):
+                    action()
             except Exception as e:
                 raise RuntimeError(f"Error in '{self.cal_mode}' calculation.\n{e}")
         else:
             raise RuntimeError("Error(9999): Serious problem. Please contact the developer team.")
-
-        self._show_job_success()
 
     def _show_job_success(self):
         log("\n######################################## QTRANS JOB SUCCESS ########################################", rank=self.rank)

@@ -7,6 +7,7 @@ from phonopy.structure.atoms import PhonopyAtoms
 from pymatgen.core.periodic_table import Element
 from pymatgen.core.structure import Structure
 from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
+from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.defaults import preparer_default_parameters
 from qtrans.core.errors import InputParameterError
@@ -332,6 +333,7 @@ class _PreparerConfigMixin:
             print(f"Reciprocal sampling density (nks*a) is {rec_density:6.2f}.")
             print()
 
+    @timed("Preparation")
     def _initial_phonon_prep(self):
         self.ph_sc_auto_length = self.ph_sc_auto_length * QTcts.ANGtoBOHR
         self.ph_sc_disp = self.ph_sc_disp * QTcts.ANGtoBOHR
@@ -428,6 +430,7 @@ class _PreparerConfigMixin:
         else:
             write_abacus_input(filename, atoms, kpts, **options)
 
+    @timed("IO")
     def _load_gradient_dataset(self):
         """Load supercell graphs and optional predictions on the computing rank."""
         try:
@@ -451,6 +454,7 @@ class _PreparerConfigMixin:
             except Exception as exc:
                 raise InputParameterError(1012, "grad_epc", "pred_H_sc_path", exc) from exc
 
+    @timed("Preparation")
     def _initial_grad_epc(self):
         self.dSon_delta_r = self.dSon_delta_r * QTcts.ANGtoBOHR
         self.epc_sc_auto_length = self.epc_sc_auto_length * QTcts.ANGtoBOHR

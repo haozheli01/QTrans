@@ -3,6 +3,7 @@
 from fractions import Fraction
 
 from phonopy.structure.atoms import atom_data
+from qtrans.core.timing import timed
 from qtrans.calculator.registry import CALCULATION_MODES
 from qtrans.calculator.spectra.self_energy_modes import validate_mode_configuration
 from qtrans.config import copy_configuration
@@ -130,6 +131,7 @@ class _ConfigMixin:
         if self.system_2D:
             log('Dealing with a 2D system.\n', rank=self.rank)
 
+    @timed("Initialization")
     def _initial_phonon(self):
         self._set('supercell_matrix',      validate_numpy_array,      'phonon', 5041, (3, 3), float)
         self._set('unitcell_filename',     validate_readable_path,    'phonon', 5042)
@@ -392,6 +394,7 @@ class _ConfigMixin:
         self.dos_smear *= QTcts.MEVtoHARTREE
         self.inv_dos_smear = 1.0 / self.dos_smear
 
+    @timed("Initialization")
     def _initial_epc(self):
         """
         Initialize epc block.

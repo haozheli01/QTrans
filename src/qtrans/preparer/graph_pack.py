@@ -1,5 +1,6 @@
 """Mechanically extracted QTrans methods."""
 
+from qtrans.core.timing import section
 from qtrans.core.constants import QTcts
 from qtrans.core.errors import format_rank_errors
 from qtrans.data.basis import basis_def_dicts
@@ -55,16 +56,17 @@ class _GraphPackMixin:
         
         local_error = None
         try:
-            for ifolder, each in enumerate(self.data_folders_local):
-                if self.DFT_software == 'openmx':
-                    if self.is_pred_graph:
-                        graph_tmp = self._gen_graph_data_nonscf(each, basis_def)
-                    else:
-                        graph_tmp = self._gen_graph_data_scf(each, basis_def)
-                elif self.DFT_software == 'abacus':
-                    graph_tmp = self._gen_graph_data_abacus(each, basis_def)
-                if not (graph_tmp is None):
-                    graphs_local[self.data_folders_index_local[ifolder]] = graph_tmp
+            with section("GraphPack", "build_graphs"):
+                for ifolder, each in enumerate(self.data_folders_local):
+                    if self.DFT_software == 'openmx':
+                        if self.is_pred_graph:
+                            graph_tmp = self._gen_graph_data_nonscf(each, basis_def)
+                        else:
+                            graph_tmp = self._gen_graph_data_scf(each, basis_def)
+                    elif self.DFT_software == 'abacus':
+                        graph_tmp = self._gen_graph_data_abacus(each, basis_def)
+                    if not (graph_tmp is None):
+                        graphs_local[self.data_folders_index_local[ifolder]] = graph_tmp
         except Exception as exc:
             local_error = f"folder {each}: {type(exc).__name__}: {exc}"
         errors = self.comm.allgather(local_error) if self.comm is not None else [local_error]
@@ -72,7 +74,8 @@ class _GraphPackMixin:
         if details:
             raise RuntimeError("graph-pack failed before graph gather:\n" + details)
 
-        graphs_all = gather_to_rank_root(graphs_local, self.comm, root=0)
+        with section("MPI", "gather_graphs"):
+            graphs_all = gather_to_rank_root(graphs_local, self.comm, root=0)
         if self.rank == 0:
             graphs = {}
             for each in graphs_all:

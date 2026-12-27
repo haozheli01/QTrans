@@ -1,6 +1,7 @@
 """Pairing-spectrum calculation workflow."""
 
 from mpi4py import MPI
+from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import log
 from qtrans.core.logging import time_logger
@@ -39,6 +40,7 @@ class _PomegaMixin:
                     fout.write(f"{omega * QTcts.HARTREEtoMEV:6.4f}        {a2f[iomega]:6.4f}\n")
             fout.close()
 
+    @timed("EPC")
     def _Pomega_cal_epc(self):
         r"""
         Calculate pairing function \alpha^{2} F(\omega) under EPC theory.

@@ -1,6 +1,7 @@
 """EPC pairing spectra and their spectral moments."""
 
 from mpi4py import MPI
+from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.errors import InputParameterError
 from qtrans.core.logging import log
@@ -161,6 +162,7 @@ def _sparse_epc_q_none_batched(calculator, q, freq, phon_vec_q,
 
 
 class _PairingSpectrumMixin:
+    @timed("EPC")
     def eliashberg_spectrum_cal(self):
         """Calculate the superconducting EPC spectrum on the configured grids."""
         if self.read_sparse_grad_mat:
@@ -690,6 +692,7 @@ class _PairingSpectrumMixin:
         print_peak_memeory(self.comm, self.rank)
         return omegas_list, a2f
 
+    @timed("EPC")
     def _lambda_cal_epc_sparse(self, k_grid, q_grid):
         """
         Calculate mode-resolved EPC coupling strengths for the phonon lambda integral.

@@ -6,6 +6,7 @@ from qtrans._version import __version__
 from qtrans.config import apply_defaults, copy_configuration
 from qtrans.core.defaults import preparer_default_parameters
 from qtrans.core.logging import log
+from qtrans.core.timing import JobTimer, section, timed_run
 from qtrans.io.external import get_job_system
 from qtrans.parallel.mpi import local_stage
 from qtrans.preparer.registry import resolve_preparation
@@ -44,11 +45,14 @@ class _PreparerLifecycleMixin:
         """
         print(logo)
 
-    def __init__(self, config:dict=None, comm=None):
+    def __init__(self, config:dict=None, comm=None, *, _timer=None):
         if config == None:
             return
 
         # parallelization
+        self._timer = _timer or JobTimer(comm)
+        if _timer is None:
+            self._timer.announce()
         self.comm:MPI.Intracomm = comm
         if self.comm is None:
             self.rank = 0
@@ -73,28 +77,31 @@ class _PreparerLifecycleMixin:
         elif self.rank == 0:
             self.__logo__()
             self.scheduler = get_job_system()
-            print(f"Running QTrans using {self.rank_size} cores across {self.nnodes} nodes using {self.scheduler.upper()} scheduler.")
+            print(f"Running QTrans using {self.rank_size} MPI ranks across {self.nnodes} nodes using {self.scheduler.upper()} scheduler.")
             print()
 
         # load default paramters
-        apply_defaults(self, preparer_default_parameters)
+        with self._timer.active(self), section("Initialization", "_parse_input"):
+            apply_defaults(self, preparer_default_parameters)
 
-        # read input
-        self._parse_input(config=copy_configuration(config))
+            # read input
+            self._parse_input(config=copy_configuration(config))
 
+    @timed_run
     def run(self):
         """
         Run QTrans preparation in terms of the prep_mode.
         """
         action = resolve_preparation(self, self.prep_mode)
         if self.prep_mode == 'vasp-ph':
-            with local_stage(self.comm, "VASP input generation"):
+            with local_stage(self.comm, "VASP input generation"), section(self.prep_mode, action.__name__):
                 action()
+        elif self.prep_mode == 'grad-epc' and not self.graph_data_sc_path:
+            # Supercell generation already ran during input initialization.
+            return
         elif action is not None:
-            action()
-
-        if self.rank == 0:
-            self._show_job_success()
+            with section(self.prep_mode, action.__name__):
+                action()
 
     def _show_job_success(self):
         log("\n######################################## QTRANS JOB SUCCESS ########################################", rank=self.rank)

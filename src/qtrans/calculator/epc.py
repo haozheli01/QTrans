@@ -1,5 +1,6 @@
 """Mechanically extracted QTrans methods."""
 
+from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.extensions import epc_elements_cal_helper_sparse
 import numpy as np
@@ -27,6 +28,7 @@ class _EPCMixin:
         epc = epc + epc_corr
         return epc
 
+    @timed("EPC")
     def epc_cal_path(self, k_fix:np.ndarray, q_path:np.ndarray, bands_indices_ini:np.ndarray, bands_indices_fin:np.ndarray, do_symm:bool=True, is_sparse:bool=False):
         """
         Calculate electron-phonon coupling along a q-path for a fixed initial k point.

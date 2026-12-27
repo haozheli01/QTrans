@@ -1,6 +1,7 @@
 """Mechanically extracted QTrans methods."""
 
 from easydict import EasyDict
+from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.errors import InputParameterError
 from qtrans.core.logging import log
@@ -37,6 +38,7 @@ class _GraphMixin:
         self.graph_data.iHon = graph_data.iHon.numpy().reshape(-1, nao2, nao2)
         self.graph_data.iHoff = graph_data.iHoff.numpy().reshape(-1, nao2, nao2)
 
+    @timed("IO")
     def _load_graph_data_uc(self) -> None:
         graph_data = np.load(self.graph_data_path_uc, allow_pickle=True)
         graph_data = graph_data['graph'].item()

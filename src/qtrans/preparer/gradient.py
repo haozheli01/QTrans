@@ -1,6 +1,7 @@
 """Mechanically extracted QTrans methods."""
 
 from pymatgen.core.periodic_table import Element
+from qtrans.core.timing import section, timed
 from qtrans.core.constants import QTcts
 from qtrans.core.errors import InputParameterError
 from qtrans.data.basis import basis_def_dicts
@@ -158,6 +159,7 @@ class _GradientMixin:
         H_reduced = H_reduced.reshape(ncells, ncells, norbs_soc, norbs_soc)
         return H_reduced
 
+    @timed("Gradient")
     def _gen_dS_dH(self, H_all:np.ndarray, S_all:np.ndarray):
         nabla_H = []
         nabla_S = []
@@ -200,6 +202,7 @@ class _GradientMixin:
             if not path.is_file() or path.stat().st_size == 0:
                 raise RuntimeError(f"{command[0]} produced no usable {name}; see {log_path}")
 
+    @timed("External")
     def _calculate_dSon_overlap(self, folder, atoms):
         if self.DFT_software == "openmx":
             write_openmx_input(str(folder / "openmx.dat"), atoms, self.scf_uc_kpt,
@@ -252,6 +255,7 @@ class _GradientMixin:
             derivatives[target] = derivative
         return {(0, 0, 0): derivatives}
 
+    @timed("Gradient")
     def _gen_dSon(self, dSon_dir:str):
         if not np.isfinite(self.dSon_delta_r) or self.dSon_delta_r <= 0:
             raise ValueError("dSon_delta_r must be finite and positive")
@@ -297,6 +301,7 @@ class _GradientMixin:
         dSbar = np.swapaxes(dSbar, axis1=1, axis2=2).reshape(ncells*self.norbs, ncells*self.norbs, self.natoms_uc, 3)
         return dSbar
 
+    @timed("Gradient")
     def _gen_grad_mat_dense(self, H_unperturb, S_unperturb, nabla_H, nabla_S, dSon, cell_index_map_reduced, spinor_mode:str):
         ncells = len(cell_index_map_reduced)
         S_den = np.swapaxes(S_unperturb, axis1=1, axis2=2).reshape(ncells*self.norbs, ncells*self.norbs)
@@ -366,6 +371,7 @@ class _GradientMixin:
         grad_mat += nabla_H
         return grad_mat
 
+    @timed("Gradient")
     def _gen_grad_mat_sparse_from_dense(self, grad_mat:np.ndarray, spinor_mode:str):
         ncells = grad_mat.shape[1]
         if spinor_mode == 'collinear':
@@ -416,59 +422,60 @@ class _GradientMixin:
         else:
             H_reshape_shape = (-1, self.nao_max, self.nao_max)
         ######################################## Gather H and S ########################################
-        if self.use_prediction:
-            if self.spinor_mode == 'nc':
-                pred_Hon_sc, pred_Hoff_sc, pred_iHon_sc, pred_iHoff_sc = self._gen_pred_Hon_Hoff_sc()
-            else:
-                pred_Hon_sc, pred_Hoff_sc = self._gen_pred_Hon_Hoff_sc()
-        H_all = []
-        S_all = []
-        if self.gen_force_constants:
-            atomic_forces = []
-        for idx, data in enumerate(self.graph_dataset):
-            cell_shift = data.cell_shift.numpy()
-            edge_index = data.edge_index.numpy()
-            species = data.z.numpy()
-            if self.gen_force_constants and (idx > 0):
-                try:
-                    atomic_forces.append(data.atomic_forces.numpy())
-                except:
-                    raise RuntimeError("Error(3007): The graph data must contains atomic forces when you need to generate FORCE_SETS.")
-            S_reduced, cell_index_map_000 = self._gen_S_reduced_and_cell_index_map_000(
-                data, cell_shift, edge_index, species,
-                cell_shift_of_each_atom_in_sc, s2u_list_reduced, cell_index_map_reduced, orb_mask_mat)
-            S_all.append(S_reduced)
+        with section("Gradient", "assemble_HS"):
             if self.use_prediction:
                 if self.spinor_mode == 'nc':
-                    Hon = pred_Hon_sc[idx].reshape(*H_reshape_shape)
-                    Hoff = pred_Hoff_sc[idx].reshape(*H_reshape_shape)
-                    iHon = pred_iHon_sc[idx].reshape(*H_reshape_shape)
-                    iHoff = pred_iHoff_sc[idx].reshape(*H_reshape_shape)
+                    pred_Hon_sc, pred_Hoff_sc, pred_iHon_sc, pred_iHoff_sc = self._gen_pred_Hon_Hoff_sc()
                 else:
-                    Hon = pred_Hon_sc[idx].reshape(*H_reshape_shape)
-                    Hoff = pred_Hoff_sc[idx].reshape(*H_reshape_shape)
-            else:
-                Hon = data.Hon.numpy().reshape(*H_reshape_shape)
-                Hoff = data.Hoff.numpy().reshape(*H_reshape_shape)
+                    pred_Hon_sc, pred_Hoff_sc = self._gen_pred_Hon_Hoff_sc()
+            H_all = []
+            S_all = []
+            if self.gen_force_constants:
+                atomic_forces = []
+            for idx, data in enumerate(self.graph_dataset):
+                cell_shift = data.cell_shift.numpy()
+                edge_index = data.edge_index.numpy()
+                species = data.z.numpy()
+                if self.gen_force_constants and (idx > 0):
+                    try:
+                        atomic_forces.append(data.atomic_forces.numpy())
+                    except:
+                        raise RuntimeError("Error(3007): The graph data must contains atomic forces when you need to generate FORCE_SETS.")
+                S_reduced, cell_index_map_000 = self._gen_S_reduced_and_cell_index_map_000(
+                    data, cell_shift, edge_index, species,
+                    cell_shift_of_each_atom_in_sc, s2u_list_reduced, cell_index_map_reduced, orb_mask_mat)
+                S_all.append(S_reduced)
+                if self.use_prediction:
+                    if self.spinor_mode == 'nc':
+                        Hon = pred_Hon_sc[idx].reshape(*H_reshape_shape)
+                        Hoff = pred_Hoff_sc[idx].reshape(*H_reshape_shape)
+                        iHon = pred_iHon_sc[idx].reshape(*H_reshape_shape)
+                        iHoff = pred_iHoff_sc[idx].reshape(*H_reshape_shape)
+                    else:
+                        Hon = pred_Hon_sc[idx].reshape(*H_reshape_shape)
+                        Hoff = pred_Hoff_sc[idx].reshape(*H_reshape_shape)
+                else:
+                    Hon = data.Hon.numpy().reshape(*H_reshape_shape)
+                    Hoff = data.Hoff.numpy().reshape(*H_reshape_shape)
+                    if self.spinor_mode == 'nc':
+                        iHon = data.iHon.numpy().reshape(*H_reshape_shape)
+                        iHoff = data.iHoff.numpy().reshape(*H_reshape_shape)
                 if self.spinor_mode == 'nc':
-                    iHon = data.iHon.numpy().reshape(*H_reshape_shape)
-                    iHoff = data.iHoff.numpy().reshape(*H_reshape_shape)
-            if self.spinor_mode == 'nc':
-                orb_mask_soc = np.concatenate([self.orb_mask, self.orb_mask], axis=0) # shape: (2*natoms_uc*nao_max, )
-                orb_mask_soc = orb_mask_soc[:,None] * orb_mask_soc[None,:]   # shape: (2*natoms_uc*nao_max, 2*natoms_uc*nao_max)
-                H_reduced = self._gen_H_reduced_soc(Hon, Hoff, iHon, iHoff, 
-                                                cell_index_map_000, cell_shift, edge_index, species,
-                                                cell_shift_of_each_atom_in_sc, s2u_list_reduced, cell_index_map_reduced,
-                                                orb_mask_soc, self.spinor_mode)
-            else:
-                H_reduced = self._gen_H_reduced(Hon, Hoff, 
-                                                cell_index_map_000, cell_shift, edge_index, species,
-                                                cell_shift_of_each_atom_in_sc, s2u_list_reduced, cell_index_map_reduced,
-                                                orb_mask_mat, self.spinor_mode)
-            H_all.append(H_reduced)
-        del self.graph_dataset
-        H_all = np.stack(H_all, 0)
-        S_all = np.stack(S_all, 0)
+                    orb_mask_soc = np.concatenate([self.orb_mask, self.orb_mask], axis=0) # shape: (2*natoms_uc*nao_max, )
+                    orb_mask_soc = orb_mask_soc[:,None] * orb_mask_soc[None,:]   # shape: (2*natoms_uc*nao_max, 2*natoms_uc*nao_max)
+                    H_reduced = self._gen_H_reduced_soc(Hon, Hoff, iHon, iHoff,
+                                                    cell_index_map_000, cell_shift, edge_index, species,
+                                                    cell_shift_of_each_atom_in_sc, s2u_list_reduced, cell_index_map_reduced,
+                                                    orb_mask_soc, self.spinor_mode)
+                else:
+                    H_reduced = self._gen_H_reduced(Hon, Hoff,
+                                                    cell_index_map_000, cell_shift, edge_index, species,
+                                                    cell_shift_of_each_atom_in_sc, s2u_list_reduced, cell_index_map_reduced,
+                                                    orb_mask_mat, self.spinor_mode)
+                H_all.append(H_reduced)
+            del self.graph_dataset
+            H_all = np.stack(H_all, 0)
+            S_all = np.stack(S_all, 0)
         ####################################### FORCE SETS #######################################
         if self.gen_force_constants:
             atomic_forces = np.stack(atomic_forces, 0) # shape (natoms_uc*3, natoms_sc, 3)
@@ -482,9 +489,11 @@ class _GradientMixin:
         grad_mat = self._gen_grad_mat_dense(H_unperturb, S_unperturb,
                                             nabla_H, nabla_S, dSon,
                                             cell_index_map_reduced, self.spinor_mode)
-        np.save(file=grad_mat_path, arr=grad_mat)
+        with section("IO", "save_gradient"):
+            np.save(file=grad_mat_path, arr=grad_mat)
         grad_mat_dict = self._gen_grad_mat_sparse_from_dense(grad_mat, self.spinor_mode)
-        np.save(file=grad_mat_sparse_path, arr=grad_mat_dict)
+        with section("IO", "save_gradient"):
+            np.save(file=grad_mat_sparse_path, arr=grad_mat_dict)
         print("Finished computing the gradient matrix.")
 
     def prep_grad_mat_epc(self):

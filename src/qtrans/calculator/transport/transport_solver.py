@@ -1,6 +1,7 @@
 """Shared ERTA and IBTE transport-solver services."""
 
 from mpi4py import MPI
+from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
 from qtrans.io.filesystem import ensure_shared_directory
@@ -213,6 +214,7 @@ class _TransportSolverMixin:
             return self.scattering_rate_cal_epc_polar
         return self._get_epc_func()
 
+    @timed("Transport")
     def _dispatch_scattering_rate(self, k_grid:np.ndarray, q_grid:np.ndarray, bands_indices:np.ndarray,
                                    energy_ref, is_metal:bool, polar_split:str=None):
         """
@@ -329,6 +331,7 @@ class _TransportSolverMixin:
         rate_ir = self.comm.bcast(rate_ir, root=0)
         return rate_ir
 
+    @timed("Transport")
     def _compute_erta(self, eigen_local, vnks_local, rate_local, k_grid_local, nbands,
                       efermi, all_rots_cart, ibz_to_fbz, k_index_local,
                       sigma_unit, mob_unit_base, is_metal,
@@ -446,6 +449,7 @@ class _TransportSolverMixin:
         sys.stdout.flush()
         return F_0_local, sigma_serta, Seebeck_serta, mobility_serta
 
+    @timed("Transport")
     def _run_ibte_iterations(self, F_0_local, eigen_local, vnks_local, rate_useful,
                              k_grid_local, nbands, nks_ibz_usefull, efermi,
                              all_rots_cart, ibz_to_fbz, k_index_local,

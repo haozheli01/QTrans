@@ -1,6 +1,7 @@
 """Density-of-states calculation workflows."""
 
 from mpi4py import MPI
+from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.numerics.gaussian import w0gauss
 from qtrans.numerics.tetrahedron import tetrahedron_integral
@@ -67,6 +68,7 @@ class _DOSMixin:
                 break
         return is_metal
 
+    @timed("DOS")
     def _cal_electron_dos(self, k_grid:np.ndarray, energies:np.ndarray, tetrahedrons:np.ndarray=None):
         """ 
         Calculate the density of states for electron corresponding to a special energy array.
@@ -182,6 +184,7 @@ class _DOSMixin:
             self.comm.Allreduce(MPI.IN_PLACE, dos_list, op=MPI.SUM)
         return dos_list
 
+    @timed("DOS")
     def _cal_phonon_dos(self, k_grid:np.ndarray, energies:np.ndarray, tetrahedrons:np.ndarray=None):
         """ 
         Calculate the density of states for phonon corresponding to a special energy array.

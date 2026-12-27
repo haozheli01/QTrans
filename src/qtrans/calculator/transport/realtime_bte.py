@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from mpi4py import MPI
+from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.extensions import dynamics_setup_helper_sparse
 from qtrans.numerics.distributions import bose_weight
@@ -12,6 +13,7 @@ import os
 
 
 class _RealtimeBTEMixin:
+    @timed("Boltzmann")
     def dynamics_setup(self, k_grid:np.ndarray, q_grid:np.ndarray, band_indice:np.ndarray, band_edge_energy:float, is_rmp:bool=False):
         """
         Setup the initial electron distribution f_{nk} and scattering channels using the dense grad_mat.
@@ -110,6 +112,7 @@ class _RealtimeBTEMixin:
             scat_channel = self.expand_scat_channel_to_fbz(scat_channel, self.ir_indices) # expand scat_channel to FBZ
         return eigen, dist_ele_0, scat_channel
 
+    @timed("Boltzmann")
     def dynamics_setup_sparse(self, k_grid:np.ndarray, q_grid:np.ndarray, band_indice:np.ndarray, band_edge_energy:float, is_rmp:bool=False):
         """
         Setup the initial electron distribution f_{nk} and scattering channels using the sparse grad_mat.

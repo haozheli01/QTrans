@@ -1,6 +1,7 @@
 """Scattering-rate breakdown calculation workflow."""
 
 from mpi4py import MPI
+from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
 from qtrans.extensions import breakdown_rate_cal_EPC_helper_sparse
@@ -12,6 +13,7 @@ import os
 
 
 class _BreakdownMixin:
+    @timed("Breakdown")
     def scattering_rate_cal_epc_fbd_dense(self, k_grid:np.ndarray, q_grid:np.ndarray, band_indice:np.ndarray, band_edge_energy:float):
         """
         Calculate the scattering rate and energy loss rate induced by electron-phonon coupling
@@ -122,6 +124,7 @@ class _BreakdownMixin:
                 self.comm.Allreduce(MPI.IN_PLACE, rate_mode, op=MPI.SUM)
         return rate_all, rate_mode
 
+    @timed("Breakdown")
     def scattering_rate_cal_epc_fbd_sparse(self, k_grid:np.ndarray, q_grid:np.ndarray, band_indice:np.ndarray, band_edge_energy:float):
         """
         Calculate the scattering rate and energy loss rate induced by electron-phonon coupling

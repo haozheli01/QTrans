@@ -2,6 +2,7 @@
 
 from pymatgen.core.periodic_table import Element
 from pymatgen.core.structure import Structure
+from qtrans.core.timing import section, timed
 from qtrans.calculator.spectra.spectrum import spectrum_function_cal
 from qtrans.calculator.spectra.self_energy_modes import check_mode_output, write_mode_output
 from qtrans.core.constants import QTcts
@@ -13,6 +14,7 @@ import os
 
 
 class _DispersionMixin:
+    @timed("Dispersion")
     def _cal_nesting_function(self, k_grid:np.ndarray, q_grid:np.ndarray, enks:np.ndarray):
         # q: frac -> cart
         q_grid = self._frac2car(q_grid)
@@ -216,7 +218,8 @@ class _DispersionMixin:
             hsk_path_vecs_local = split_into_rank(hsk_path_vecs, 0, self.rank, self.rank_size)
             if hsk_path_vecs_local.size > 0:            
                 # enks_local: shape none->(norbs, nks_local); col->(2*norbs, nks_local);  nc->(2*norbs, nks_local)
-                enks_local, _ = self._elec_cal_torch(hsk_path_vecs_local)
+                with section("Electron", "_elec_cal_torch"):
+                    enks_local, _ = self._elec_cal_torch(hsk_path_vecs_local)
                 if self.spinor_mode in ['none', 'nc']:
                     # enks_local: (nbands, nks_local)
                     enks_local = enks_local[self.dispersion_select_index, :]
@@ -503,7 +506,8 @@ class _DispersionMixin:
             split_sections = np.cumsum(split_sections, axis=0)
             hsk_path_vecs_all = np.split(self.high_symmetry_k_vecs, indices_or_sections=split_sections, axis=0)
             if hsk_path_vecs_all[self.rank].size > 0:
-                wqvs_local, phon_vecs_local = self._phonon_cal(hsk_path_vecs_all[self.rank])
+                with section("Phonon", "_phonon_cal"):
+                    wqvs_local, phon_vecs_local = self._phonon_cal(hsk_path_vecs_all[self.rank])
                 wqvs_local = wqvs_local[:, self.dispersion_select_index]
                 phon_vecs_local = phon_vecs_local[:, self.dispersion_select_index]
             else:

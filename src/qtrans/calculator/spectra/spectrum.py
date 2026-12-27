@@ -1,6 +1,7 @@
 """Electronic and phonon spectral-function calculations."""
 
 from mpi4py import MPI
+from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
 from qtrans.core.logging import log
@@ -23,6 +24,7 @@ from qtrans.parallel.mpi import split_into_rank
 import numpy as np
 
 
+@timed("SelfEnergy")
 def spectrum_function_cal(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_metal:bool=False):
     if QTc_obj.SE_type == 'electron':
         enks, omega_list, self_energies, spectrum_func = _spectrum_function_electron(QTc_obj, k_grid, q_grid, is_metal)

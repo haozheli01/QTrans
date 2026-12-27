@@ -1,6 +1,7 @@
 """Ordinary and transport-weighted EPC spectral functions."""
 
 from mpi4py import MPI
+from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
 from qtrans.extensions import transport_eliashberg_function_cal_EPC_iso_helper_sparse
@@ -301,6 +302,7 @@ class _TransportSpectrumMixin:
             self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
         return omegas_list, a2f
 
+    @timed("Transport")
     def transport_eliashberg_function_cal_epc_iso_dense(self, k_grid, q_grid, dos_ef):
         """
         Calculate isotropic Eliashberg and transport Eliashberg functions using dense gradients.
@@ -443,6 +445,7 @@ class _TransportSpectrumMixin:
             self.comm.Allreduce(MPI.IN_PLACE, a2f_tr, op=MPI.SUM)
         return omegas_list, a2f, a2f_tr, fermi_speed
 
+    @timed("Transport")
     def transport_eliashberg_function_cal_epc_iso_sparse(self, k_grid, q_grid, dos_ef):
         """
         Calculate isotropic Eliashberg and transport spectra using sparse gradients.
@@ -565,6 +568,7 @@ class _TransportSpectrumMixin:
         print_peak_memeory(self.comm, self.rank)
         return omegas_list, a2f, a2f_tr, fermi_speed
 
+    @timed("Transport")
     def transport_eliashberg_function_cal_epc_iso_collinear_dense(self, k_grid, q_grid, dos_ef):
         """
         Calculate spin-resolved isotropic Eliashberg spectra with dense gradients.
@@ -693,6 +697,7 @@ class _TransportSpectrumMixin:
             self.comm.Allreduce(MPI.IN_PLACE, a2f_tr, op=MPI.SUM)
         return omegas_list, a2f, a2f_tr, fermi_speed
 
+    @timed("Transport")
     def transport_eliashberg_function_cal_epc_iso_collinear_sparse(self, k_grid, q_grid, dos_ef):
         """
         Calculate spin-resolved isotropic Eliashberg spectra with sparse gradients.

@@ -4,6 +4,7 @@ import traceback
 
 import numpy as np
 
+from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.parallel.mpi import local_stage
 
@@ -61,6 +62,7 @@ class EliashbergRunner:
                 "non-SOC calculations."
             )
 
+    @timed("Eliashberg")
     def _build_problem(self, phonon_frequencies=None, alpha2f=None):
         approximation = self.settings.approximation
         if approximation == EliashbergApproximation.ISOTROPIC_FSR:
@@ -76,6 +78,7 @@ class EliashbergRunner:
             self.calculator.eliashberg_data_path, approximation
         )
 
+    @timed("Eliashberg")
     def _solve_root(self, problem):
         solver = _SOLVERS[self.settings.approximation](problem, self.settings)
         fingerprint = problem_fingerprint(problem)
