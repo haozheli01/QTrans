@@ -2,8 +2,7 @@
 
 from pymatgen.core.structure import Structure
 from qtrans.core.constants import QTcts
-from qtrans.data.species import openmx_pao_dict
-from qtrans.data.species import openmx_pot_dict
+from qtrans.io.species_settings import default_openmx_species
 from qtrans.data.species import openmx_spin_sets
 from typing import Pattern
 from typing import Union
@@ -304,7 +303,7 @@ def write_openmx_input(filepath:str, structure:Union[Structure, dict], kpts:list
                        spinor_mode:str='none', soc_switch:bool=False, cwd:str=None,
                        magmoms:np.ndarray=None, orbital_angles:np.ndarray=None,
                        atomic_mag_constrained:np.ndarray=None, atomic_u_enhances:np.ndarray=None, 
-                       magnetic_tolerance:float=QTcts.TENPM5, xc_func:str='GGA-PBE'):
+                       magnetic_tolerance:float=QTcts.TENPM5, xc_func:str='GGA-PBE', species_settings=None):
     # if type(structure) == 'Structure': units are angstrom
     # if type(structure) == 'dict': units are Bohr
     # magmoms in \mu_B 
@@ -368,7 +367,8 @@ def write_openmx_input(filepath:str, structure:Union[Structure, dict], kpts:list
     openmx_atom_info += f'Species.Number       {len(species)}\n'
     openmx_atom_info += '<Definition.of.Atomic.Species\n'
     for s in species:
-        openmx_atom_info += f"{s}   {openmx_pao_dict[s]}       {openmx_pot_dict[xc_func][s]}\n"
+        entry = default_openmx_species(s, xc_func) if species_settings is None else species_settings[s]
+        openmx_atom_info += f"{s}   {entry['orbital']}       {entry['pseudopotential']}\n"
     openmx_atom_info += "Definition.of.Atomic.Species>\n\n"
     openmx_atom_info += "#\n# Atoms\n#\n"
     openmx_atom_info += "Atoms.Number%12d" % len(chemical_symbols)

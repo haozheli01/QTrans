@@ -21,6 +21,30 @@ previously generated outputs in ``ref/`` for comparison. Complete **QTrans** YAM
 configurations are shown below; replace ``/path/to/...`` with your installation
 paths. Parameters not specified in these files use the program defaults.
 
+**Choosing pseudopotentials and orbitals**
+
+Use the same unit-cell file and data directories in both ``grad-epc`` configurations.
+Each stage reads its own ``material.struct_path``. The species table printed at startup
+shows the source, the expected basis size per atom, and the selected files.
+
+* For an ABACUS ``STRU``, QTrans pairs the rows of ``ATOMIC_SPECIES`` and
+  ``NUMERICAL_ORBITAL`` in declaration order. It keeps the mass, pseudopotential
+  filename, optional pseudopotential type and orbital filename for each element.
+  Set ``abacus_dftdata_dir`` and ``abacus_orb_dir`` to the matching directories.
+* For an OpenMX ``.dat`` file, QTrans keeps the PAO specification and VPS name
+  from ``Definition.of.Atomic.Species``. Set ``openmx_dftdata_dir`` to the directory
+  containing ``PAO/`` and ``VPS/``. The YAML settings still control the functional
+  and data path. Check that the VPS valence agrees with the initial occupations.
+* Geometry-only inputs such as POSCAR use QTrans defaults. An incomplete native
+  species table raises an error. QTrans does not fill individual gaps from defaults.
+
+The selected files apply to every supercell and to the four-atom ``dSon`` structures.
+Missing files produce warnings during structure generation so the DFT calculations
+can run on a different machine. They must be present before ``dSon`` starts.
+QTrans compares orbital counts from the ABACUS orbital header or the OpenMX PAO
+specification with the selected ``nao_max`` basis. Equal counts alone cannot verify
+the orbital ordering or the suitability of the pseudopotentials.
+
 1. OpenMX: Al as the main example
 -------------------------------------
 

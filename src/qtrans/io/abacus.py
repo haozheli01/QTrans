@@ -1,10 +1,8 @@
 """QTrans io.abacus helpers."""
 
-from pymatgen.core.periodic_table import Element
 from pymatgen.core.structure import Structure
 from qtrans.core.constants import QTcts
-from qtrans.data.species import abacus_pao_dict
-from qtrans.data.species import abacus_pot_pbe_dict
+from qtrans.io.species_settings import default_abacus_species
 from typing import Union
 import numpy as np
 import re
@@ -151,20 +149,9 @@ def align_abacus_spin_graph(reference, other, context):
 
 def read_abacus_input(filepath: str):
     # return unit is angstrom, \mu_B and Hartree/Bohr
-    def parse_orbitals(orbital_data: str) -> int:
-        # Parse the orbital string and calculate the total number of orbitals for the species.
-        s, p, d, f = 0, 0, 0, 0
-        if 's' in orbital_data:
-            s = int(re.findall(r'\d', orbital_data)[0]) * 1
-        if 'p' in orbital_data:
-            p = int(re.findall(r'\d', orbital_data)[1]) * 3
-        if 'd' in orbital_data:
-            d = int(re.findall(r'\d', orbital_data)[2]) * 5
-        if 'f' in orbital_data:
-            f = int(re.findall(r'\d', orbital_data)[3]) * 7
-        return s + p + d + f
-    
-    def _process_atomic_positions(fp, line, num_orbitals):
+    # Geometry only needs the orbital entry count. Filenames need not encode shells.
+
+    def _process_atomic_positions(fp, line, orbital_files):
         """
         Process atomic positions block and parse relevant data.
         Returns: pos_type (str), num_atoms_per_species (list), positions (list)
@@ -173,7 +160,7 @@ def read_abacus_input(filepath: str):
         num_atoms_per_species = []
         positions = []
         magmoms = []
-        if len(species) != len(num_orbitals):
+        if len(species) != len(orbital_files):
             raise ValueError(f"{filepath}: ATOMIC_SPECIES/NUMERICAL_ORBITAL type count mismatch")
 
         def next_nonempty():
@@ -183,7 +170,7 @@ def read_abacus_input(filepath: str):
                     return value
             raise ValueError(f"{filepath}: incomplete ATOMIC_POSITIONS block")
         
-        for is_ in range(len(num_orbitals)):
+        for is_ in range(len(orbital_files)):
             # element
             line = next_nonempty()
             if line.strip() != species[is_]:
@@ -225,7 +212,7 @@ def read_abacus_input(filepath: str):
         return cartesian_positions
 
     species = []
-    num_orbitals = []  # Number of orbitals per species.
+    orbital_files = []
     num_atoms_per_species = []  # Number of atoms per species.
     cell = []  # Lattice vectors.
     positions = []  # Atomic positions.
@@ -239,9 +226,9 @@ def read_abacus_input(filepath: str):
             if not line:
                 continue
 
-            if 'ATOMIC_SPECIES' in line:
+            if line == 'ATOMIC_SPECIES':
                 active_block = 'ATOMIC_SPECIES'
-            elif 'NUMERICAL_ORBITAL' in line:
+            elif line == 'NUMERICAL_ORBITAL':
                 active_block = 'NUMERICAL_ORBITAL'
             elif 'LATTICE_CONSTANT' in line:
                 active_block = 'LATTICE_CONSTANT'
@@ -254,12 +241,7 @@ def read_abacus_input(filepath: str):
                 species.append(line.split()[0])
 
             elif active_block == 'NUMERICAL_ORBITAL':
-                # Parse the number of orbitals for each species
-                # 'element_2s2p1d.orb'
-                orbital_file = line.split()[0]
-                orbital_data = orbital_file.split('.orb')[0].split('_')[-1]
-                num = parse_orbitals(orbital_data)
-                num_orbitals.append(num)
+                orbital_files.append(line.split()[0])
 
             elif active_block == 'LATTICE_CONSTANT':
                 latconst = float(line.split()[0])
@@ -269,7 +251,7 @@ def read_abacus_input(filepath: str):
                 cell.append(lattice_vector)
 
             elif active_block == 'ATOMIC_POSITIONS':
-                pos_type, num_atoms_per_species, positions, magmoms = _process_atomic_positions(fp, line, num_orbitals)
+                pos_type, num_atoms_per_species, positions, magmoms = _process_atomic_positions(fp, line, orbital_files)
                 break 
     # After reading all lines, finalize the data
     cell = np.array(cell) * latconst * QTcts.BOHRtoANG # ang
@@ -292,7 +274,8 @@ def read_abacus_input(filepath: str):
 def write_abacus_input(filepath:str, structure:Union[Structure, dict], kpts:list,
                        spinor_mode:str='none', soc_switch:bool=False,
                        magmoms:np.ndarray=None, write_mode:str='STRU', stru_file:str='STRU',  kpoint_file:str='KPT',
-                       pseudo_dir:str='./', orbital_dir:str='./', is_hse:bool=False, dSon_cal:bool=False):
+                       pseudo_dir:str='./', orbital_dir:str='./', is_hse:bool=False, dSon_cal:bool=False,
+                       species_settings=None):
     file_str = ""
     if type(structure) == dict:
         chemical_symbols = structure['chemical_symbols']
@@ -324,11 +307,16 @@ def write_abacus_input(filepath:str, structure:Union[Structure, dict], kpts:list
                            Please check the structure format and ensure the write mode is correct.")
     if write_mode == 'STRU':
         file_str = "ATOMIC_SPECIES\n"
-        for iele, each in enumerate(species):
-            file_str += "{:2s} {:8.4f}  {:s}\n".format(each, Element(each).atomic_mass, abacus_pot_pbe_dict[each])
+        if species_settings is None:
+            species_settings = {s: default_abacus_species(s) for s in species}
+        for each in species:
+            entry = species_settings[each]
+            pseudo_type = entry.get("pseudo_type", "")
+            suffix = f"  {pseudo_type}" if pseudo_type else ""
+            file_str += f"{each:2s} {entry['mass']:>8}  {entry['pseudopotential']}{suffix}\n"
         file_str += "\nNUMERICAL_ORBITAL\n"
-        for iele, each in enumerate(species):
-            file_str += f"{abacus_pao_dict[each]}\n"
+        for each in species:
+            file_str += f"{species_settings[each]['orbital']}\n"
         file_str += f"\nLATTICE_CONSTANT\n{QTcts.ANGtoBOHR}\n"
         file_str += "\nLATTICE_VECTORS\n"
         file_str += " {:19.15f} {:19.15f} {:19.15f}\n {:19.15f} {:19.15f} {:19.15f}\n {:19.15f} {:19.15f} {:19.15f}\n".format(*cell[0], *cell[1], *cell[2])

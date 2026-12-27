@@ -204,7 +204,7 @@ class _GradientMixin:
         if self.DFT_software == "openmx":
             write_openmx_input(str(folder / "openmx.dat"), atoms, self.scf_uc_kpt,
                                self.openmx_dftdata_dir, spinor_mode="none", cwd="./",
-                               xc_func=self.xc_functional)
+                               xc_func=self.xc_functional, species_settings=self.species_settings)
             self._run_dSon_command([self.openmx_pp_path, "openmx.dat"], folder,
                                    "log.out", ["overlap.scfout"])
             self._run_dSon_command([self.openmx_read_path, "overlap.scfout"], folder,
@@ -212,7 +212,7 @@ class _GradientMixin:
         elif self.DFT_software == "abacus":
             for name in ("STRU", "INPUT", "KPT"):
                 write_abacus_input(str(folder / name), atoms, self.scf_uc_kpt, write_mode=name,
-                                   spinor_mode="none", dSon_cal=True,
+                                   spinor_mode="none", dSon_cal=True, species_settings=self.species_settings,
                                    pseudo_dir=self.abacus_dftdata_dir, orbital_dir=self.abacus_orb_dir)
             self._run_dSon_command([self.abacus_pp_path], folder, "dSon.out", [
                 "OUT.QTrans/running_scf.log", "OUT.QTrans/data-SR-sparse_SPIN0.csr",

@@ -18,6 +18,10 @@ from qtrans.io.filesystem import check_path_exist
 from qtrans.io.filesystem import ensure_shared_directory
 from qtrans.io.openmx import read_openmx_input
 from qtrans.io.openmx import write_openmx_input
+from qtrans.io.species_settings import (
+    check_species_files, default_abacus_species, default_openmx_species,
+    read_abacus_species_settings, read_openmx_species_settings,
+)
 from qtrans.io.structure import read_structure_from_graph_data
 from qtrans.io.structure import read_xsf
 from qtrans.numerics.arrays import average_close_values
@@ -75,6 +79,9 @@ class _PreparerConfigMixin:
             config.pop('phonon_prep', 0)
         elif self.prep_mode == 'grad-epc':
             self._parse_input_optional(config, "grad_epc")
+            with local_stage(self.comm, "Gradient species"):
+                if self.rank == 0:
+                    self._initial_gradient_species()
             if self.graph_data_sc_path:
                 with local_stage(self.comm, "Gradient input"):
                     self._initial_grad_epc()
@@ -233,7 +240,7 @@ class _PreparerConfigMixin:
                 self.atomic_u_enhances_uc = None
                 self.orbital_angles = None
                 self.atomic_mag_constrained = None
-                if self.DFT_software == 'abacus' and os.path.basename(self.struct_path) == "STRU":
+                if self._is_abacus_structure():
                     atomic_symbols, latt, atomic_positions, magmoms_uc = \
                         read_abacus_input(self.struct_path)
                     self.unitcell = Structure(latt, atomic_symbols, atomic_positions, coords_are_cartesian=True)
@@ -369,6 +376,57 @@ class _PreparerConfigMixin:
                 write_vasp(name, supercells[istruct], direct=True)
         except Exception as e:
             raise IOError(f"Error(2001): Failed to write {name}: {e}")
+
+    def _is_abacus_structure(self):
+        path = Path(self.struct_path)
+        return self.DFT_software == "abacus" and (
+            path.name == "STRU" or path.suffix.lower() == ".stru" or path.match("QTepc-*.dat")
+        )
+
+    def _initial_gradient_species(self):
+        """Resolve one complete species table for the current gradient stage."""
+        backend = self.DFT_software
+        elements = list(dict.fromkeys(self.atoms_label))
+        source = self.struct_path
+        if self._is_abacus_structure():
+            settings = read_abacus_species_settings(source)
+        elif backend == "openmx" and Path(source).suffix.lower() == ".dat":
+            settings = read_openmx_species_settings(source)
+        else:
+            source = "QTrans defaults"
+            if backend == "abacus":
+                settings = {s: default_abacus_species(s) for s in elements}
+            else:
+                settings = {s: default_openmx_species(s, self.xc_functional) for s in elements}
+
+        if backend == "abacus":
+            pot_dir, orb_dir = self.abacus_dftdata_dir, self.abacus_orb_dir
+        else:
+            pot_dir = orb_dir = self.openmx_dftdata_dir
+        basis = basis_def_dicts[self.basis_label]
+        print(f"Atomic species settings from {source} (basis: {self.basis_label})")
+        print("Element  Basis size  Pseudopotential  Orbital")
+        for symbol in elements:
+            if symbol not in settings:
+                raise ValueError(f"{source}: missing species definition for {symbol}")
+            number = Element(symbol).Z
+            if number not in basis:
+                raise ValueError(f"Missing {symbol} in basis {self.basis_label}")
+            expected = len(basis[number])
+            entry = settings[symbol]
+            print(f"{symbol:<8} {expected:<11} {entry['pseudopotential']}  {entry['orbital']}")
+            check_species_files(symbol, entry, backend, pot_dir, orb_dir, expected,
+                                required=bool(self.graph_data_sc_path))
+        self.species_settings = settings
+
+    def _write_epc_supercell(self, filename, atoms, kpts):
+        options = dict(spinor_mode=self.spinor_mode, soc_switch=self.soc_switch,
+                       species_settings=self.species_settings)
+        if self.DFT_software == "openmx":
+            write_openmx_input(filename, atoms, kpts, self.openmx_dftdata_dir, cwd="./",
+                               magnetic_tolerance=self.magnetic_tolerance, xc_func=self.xc_functional, **options)
+        else:
+            write_abacus_input(filename, atoms, kpts, **options)
 
     def _load_gradient_dataset(self):
         """Load supercell graphs and optional predictions on the computing rank."""
@@ -544,15 +602,7 @@ class _PreparerConfigMixin:
             # index 0 structure is the unperturbed supercell
             kpt_size = (np.ceil(np.array(self.scf_uc_kpt) / np.array(self.epc_sc_matrix))).astype(int)
             if self.rank == 0:
-                if self.DFT_software == 'openmx':
-                    write_openmx_input(QTrans_input_names[0],
-                                    sc_atoms_dict, kpt_size, self.openmx_dftdata_dir,
-                                    spinor_mode=self.spinor_mode, soc_switch=self.soc_switch, cwd='./',
-                                    magnetic_tolerance=self.magnetic_tolerance, xc_func=self.xc_functional)
-                elif self.DFT_software == 'abacus':
-                    write_abacus_input(QTrans_input_names[0],
-                                    sc_atoms_dict, kpt_size, spinor_mode=self.spinor_mode, soc_switch=self.soc_switch,
-                                    pseudo_dir = self.abacus_dftdata_dir,orbital_dir=self.abacus_orb_dir)
+                self._write_epc_supercell(QTrans_input_names[0], sc_atoms_dict, kpt_size)
             # Initialize the mapping between supercell and unitcell
             cell_shift_list = [] # len: (natoms_sc, 3)
             s2u_list = [] # len: (natoms_sc,)
@@ -578,47 +628,13 @@ class _PreparerConfigMixin:
                 for i, idx in enumerate(p2s_indices):
                     for j in range(3):
                         temp = copy.deepcopy(sc_atoms_dict)
-                        if self.fd_method == 'forward':
-                            # forward
-                            temp['positions'][idx] += vectors[j]
-                            istruct = 3*i + j + 1
-                            if self.DFT_software == 'openmx':
-                                write_openmx_input(QTrans_input_names[istruct],
-                                                temp, kpt_size, self.openmx_dftdata_dir,
-                                                spinor_mode=self.spinor_mode, soc_switch=self.soc_switch, cwd='./',
-                                                magnetic_tolerance=self.magnetic_tolerance, xc_func=self.xc_functional)
-                            elif self.DFT_software == 'abacus':
-                                write_abacus_input(QTrans_input_names[istruct],
-                                                temp, kpt_size,
-                                                spinor_mode=self.spinor_mode, soc_switch=self.soc_switch,
-                                                pseudo_dir = self.abacus_dftdata_dir,orbital_dir=self.abacus_orb_dir)
-                        elif self.fd_method == 'central':
-                            # forward
-                            temp['positions'][idx] += vectors[j]
-                            istruct = 3*i + j + 1
-                            if self.DFT_software == 'openmx':
-                                write_openmx_input(QTrans_input_names[istruct],
-                                                temp, kpt_size, self.openmx_dftdata_dir,
-                                                spinor_mode=self.spinor_mode, soc_switch=self.soc_switch, cwd='./',
-                                                magnetic_tolerance=self.magnetic_tolerance, xc_func=self.xc_functional)
-                            elif self.DFT_software == 'abacus':
-                                write_abacus_input(QTrans_input_names[istruct],
-                                                temp, kpt_size,
-                                                spinor_mode=self.spinor_mode, soc_switch=self.soc_switch,
-                                                pseudo_dir = self.abacus_dftdata_dir,orbital_dir=self.abacus_orb_dir)
-                            # backward
-                            temp['positions'][idx] -= vectors[j] * 2 # -vectors[j] * 1 back to pristine supercell
-                            istruct = 3*i + j + 1 + 3 * self.natoms_uc
-                            if self.DFT_software == 'openmx':
-                                write_openmx_input(QTrans_input_names[istruct],
-                                                temp, kpt_size, self.openmx_dftdata_dir,
-                                                spinor_mode=self.spinor_mode, soc_switch=self.soc_switch, cwd='./',
-                                                magnetic_tolerance=self.magnetic_tolerance, xc_func=self.xc_functional)
-                            elif self.DFT_software == 'abacus':
-                                write_abacus_input(QTrans_input_names[istruct],
-                                                temp, kpt_size,
-                                                spinor_mode=self.spinor_mode, soc_switch=self.soc_switch,
-                                                pseudo_dir = self.abacus_dftdata_dir,orbital_dir=self.abacus_orb_dir)
+                        temp['positions'][idx] += vectors[j]
+                        istruct = 3*i + j + 1
+                        self._write_epc_supercell(QTrans_input_names[istruct], temp, kpt_size)
+                        if self.fd_method == 'central':
+                            temp['positions'][idx] -= vectors[j] * 2
+                            istruct += 3 * self.natoms_uc
+                            self._write_epc_supercell(QTrans_input_names[istruct], temp, kpt_size)
 
     def _initial_graph_pack(self):
         self.pack_atomic_force = self.pack_atomic_force
