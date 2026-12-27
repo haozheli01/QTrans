@@ -175,8 +175,19 @@ Unlike structure generation, this stage requires ``openmx_postprocess`` as
 well as ``read_openmx``. Obtain these tools from the
 `HamGNN project <https://github.com/QuantumLab-ZY/HamGNN/>`_.
 **QTrans** invokes these tools to compute the onsite
-overlap derivatives in ``dSon/``; finite differences of the electronic
+overlap derivatives in ``dSon/``. Finite differences of the electronic
 Hamiltonian alone are not sufficient in a nonorthogonal atomic-orbital basis.
+
+For both OpenMX and ABACUS, rank 0 computes and validates the onsite derivatives
+for every element before loading the supercell graphs and optional predicted
+Hamiltonians. Only then does it assemble the Hamiltonian and overlap matrices
+and take finite differences. The input paths and supercell mapping are checked
+before the external calculations start.
+
+The first run uses ``dSon/<element>/``. If that directory exists, QTrans creates
+a fresh ``run-*`` subdirectory there and prints its path. Previous results are
+preserved and never reused. For OpenMX, check ``log.out`` and ``read_openmx.out``
+in the printed directory if either command fails.
 
 From ``tutorials/Al/openmx/epc-prep/``, run with a single process:
 
@@ -429,6 +440,10 @@ The ``abacus_pp_path`` executable is invoked during the onsite-overlap
 calculation in ``dSon/``; use an executable compatible with this step and
 ensure the configured pseudopotential and orbital files are available.
 This example supplies the ABACUS executable through that parameter.
+Check ``dSon.out`` in the printed element directory if the command fails.
+This step uses one SCF iteration to obtain the overlap. QTrans checks the
+exit status, ``OUT.QTrans/running_scf.log``, the sparse overlap file and the
+three central-cell derivatives before loading the supercell graphs.
 
 Run from ``tutorials/Al/abacus/epc-prep/``:
 

@@ -17,6 +17,9 @@ import math
 import numpy as np
 import os
 import re
+from pathlib import Path
+import subprocess
+import tempfile
 
 
 class _GradientMixin:
@@ -181,81 +184,100 @@ class _GradientMixin:
         del H_all, S_all
         return nabla_H, nabla_S, H_unperturb, S_unperturb
 
+    @staticmethod
+    def _run_dSon_command(command, folder, log_name, outputs):
+        """Keep the parent working directory intact and check this run's artifacts."""
+        log_path = folder / log_name
+        try:
+            with log_path.open("w") as log:
+                subprocess.run(command, cwd=folder, stdout=log, stderr=subprocess.STDOUT, check=True)
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f"{command[0]} returned {exc.returncode}; see {log_path}") from exc
+        except OSError as exc:
+            raise RuntimeError(f"Cannot run {command[0]}: {exc}; log: {log_path}") from exc
+        for name in outputs:
+            path = folder / name
+            if not path.is_file() or path.stat().st_size == 0:
+                raise RuntimeError(f"{command[0]} produced no usable {name}; see {log_path}")
+
+    def _calculate_dSon_overlap(self, folder, atoms):
+        if self.DFT_software == "openmx":
+            write_openmx_input(str(folder / "openmx.dat"), atoms, self.scf_uc_kpt,
+                               self.openmx_dftdata_dir, spinor_mode="none", cwd="./",
+                               xc_func=self.xc_functional)
+            self._run_dSon_command([self.openmx_pp_path, "openmx.dat"], folder,
+                                   "log.out", ["overlap.scfout"])
+            self._run_dSon_command([self.openmx_read_path, "overlap.scfout"], folder,
+                                   "read_openmx.out", ["HS.json"])
+        elif self.DFT_software == "abacus":
+            for name in ("STRU", "INPUT", "KPT"):
+                write_abacus_input(str(folder / name), atoms, self.scf_uc_kpt, write_mode=name,
+                                   spinor_mode="none", dSon_cal=True,
+                                   pseudo_dir=self.abacus_dftdata_dir, orbital_dir=self.abacus_orb_dir)
+            self._run_dSon_command([self.abacus_pp_path], folder, "dSon.out", [
+                "OUT.QTrans/running_scf.log", "OUT.QTrans/data-SR-sparse_SPIN0.csr",
+            ])
+            self._gen_dSon_json_abacus(str(folder), basis_def_dicts[self.basis_label])
+        else:
+            raise ValueError(f"Unsupported dSon backend: {self.DFT_software}")
+
+    def _read_dSon(self, path, norbs):
+        """Extract central-cell derivatives for the three displaced copies of atom 0."""
+        with path.open() as f:
+            graph = json.load(f)
+        edges = np.asarray(graph["edge_index"])
+        shifts = np.asarray(graph["cell_shift"])
+        if edges.ndim != 2 or edges.shape[0] != 2 or shifts.shape != (edges.shape[1], 3):
+            raise ValueError("Invalid edge_index or cell_shift dimensions")
+        if not np.isin(edges, [0, 1, 2, 3]).all() or not np.isfinite(shifts).all():
+            raise ValueError("Invalid atom index or non-finite cell shift")
+        onsite = np.asarray(graph["Son"], dtype=float)
+        offsite = np.asarray(graph["Soff"], dtype=float)
+        if onsite.size != 4 * norbs**2 or offsite.size != edges.shape[1] * norbs**2:
+            raise ValueError(f"Expected {norbs} x {norbs} overlap matrices for 4 atoms and {edges.shape[1]} edges")
+        onsite = onsite.reshape(4, norbs, norbs)
+        offsite = offsite.reshape(-1, norbs, norbs)
+        if not np.isfinite(onsite).all() or not np.isfinite(offsite).all():
+            raise ValueError("Non-finite overlap matrix")
+
+        central = (edges[0] == 0) & (shifts == 0).all(axis=1)
+        derivatives = {}
+        for target, axis in enumerate("xyz", start=1):
+            matches = np.flatnonzero(central & (edges[1] == target))
+            if len(matches) != 1:
+                raise ValueError(f"Expected one central-cell {axis} edge, found {len(matches)}")
+            derivative = (offsite[matches[0]] - onsite[0]) / self.dSon_delta_r
+            if not np.isfinite(derivative).all():
+                raise ValueError(f"Non-finite {axis} derivative")
+            derivatives[target] = derivative
+        return {(0, 0, 0): derivatives}
+
     def _gen_dSon(self, dSon_dir:str):
-        if not os.path.exists(dSon_dir):
-            os.mkdir(dSon_dir)
-        unique_element = np.unique(self.atoms_label)
-        # dSon = {1: dSon_H, 8: dSon_O}
-        dSon = dict()
-        for each in unique_element:
-            dSon_atoms_dict = dict()
-            dSon_atoms_dict['chemical_symbols'] = [each, each, each, each]
-            dSon_atom_positions = [np.dot(np.array([0.5, 0.5, 0.5]), np.array(self.unitcell_latt))]
-            for i in range(3):
-                tmp_atom_position = dSon_atom_positions[0].copy()
-                tmp_atom_position[i] += self.dSon_delta_r
-                dSon_atom_positions.append(tmp_atom_position)
-            dSon_atoms_dict['positions'] = np.array(dSon_atom_positions)
-            dSon_atoms_dict['cell'] = np.array(self.unitcell_latt)
-            dSon_element_path = os.path.join(dSon_dir, each)
-            if os.path.exists(dSon_element_path):
-                print(f"Warning: Path '{dSon_element_path}' already exists.")
-                print("Continuing execution: existing files in this directory will be overwritten.")
-            else:
-                os.mkdir(dSon_element_path)
-            
-            if self.DFT_software == 'openmx':
-                write_openmx_input(os.path.join(dSon_element_path, 'openmx.dat'), dSon_atoms_dict, 
-                                self.scf_uc_kpt, self.openmx_dftdata_dir,
-                                spinor_mode='none', cwd='./', xc_func=self.xc_functional)
-                os.chdir(dSon_element_path)
-                os.system(f"{self.openmx_pp_path} openmx.dat > log.out 2>&1")
-                os.system(f"{self.openmx_read_path} overlap.scfout")
-            elif self.DFT_software == 'abacus':
-                write_abacus_input(os.path.join(dSon_element_path, 'STRU'), dSon_atoms_dict, self.scf_uc_kpt, write_mode = 'STRU',
-                                spinor_mode='none',dSon_cal=True)
-                write_abacus_input(os.path.join(dSon_element_path, 'INPUT'), dSon_atoms_dict, self.scf_uc_kpt, write_mode = 'INPUT',
-                                spinor_mode='none',pseudo_dir = self.abacus_dftdata_dir,orbital_dir=self.abacus_orb_dir,dSon_cal=True)
-                write_abacus_input(os.path.join(dSon_element_path, 'KPT'), dSon_atoms_dict, self.scf_uc_kpt, write_mode = 'KPT',
-                                spinor_mode='none',dSon_cal=True)
-                os.chdir(dSon_element_path)
-                os.system(f"{self.abacus_pp_path} > dSon.out 2>&1")
-                self._gen_dSon_json_abacus(dSon_element_path, basis_def_dicts[self.basis_label])
-            HS_path_tmp = os.path.join(dSon_element_path, 'HS.json')
+        if not np.isfinite(self.dSon_delta_r) or self.dSon_delta_r <= 0:
+            raise ValueError("dSon_delta_r must be finite and positive")
+        root = Path(dSon_dir)
+        root.mkdir(exist_ok=True)
+        dSon = {}
+        elements, first_indices = np.unique(self.atoms_label, return_index=True)
+        for element, index in zip(elements, first_indices):
+            folder = root / element
             try:
-                f_HS_dSon_tmp = open(HS_path_tmp)
-                data_HS_dSon_tmp = json.load(f_HS_dSon_tmp)
-            except:
-                raise RuntimeError(f"Error(3005): Failed to generate dSon when preparing gradient matrix.")
-            edge_index_HS_dSon_tmp = np.array(data_HS_dSon_tmp['edge_index'])
-            cell_shift_HS_dSon_tmp = [tuple(cell_shift) for cell_shift in data_HS_dSon_tmp['cell_shift']]
-            Soff_HS_dSon_tmp = np.array(data_HS_dSon_tmp['Soff'])
-            Son_HS_dSon_tmp = np.array(data_HS_dSon_tmp['Son'])
-            nao_max_element = int(math.sqrt(Son_HS_dSon_tmp.size / 4))
-            Soff_HS_dSon_tmp = Soff_HS_dSon_tmp.reshape(-1, nao_max_element, nao_max_element)
-            Son_HS_dSon_tmp = Son_HS_dSon_tmp.reshape(-1, nao_max_element, nao_max_element)
-            index_list = np.where(edge_index_HS_dSon_tmp[0] == 0)[0]
-            Son_cell = dict()
-            for iedge in index_list:
-                tar = edge_index_HS_dSon_tmp[1][iedge]
-                icell = cell_shift_HS_dSon_tmp[iedge]
-                if icell not in Son_cell:
-                    Son_cell[icell] = dict()
-                Son_cell[icell][tar] = Soff_HS_dSon_tmp[iedge]
-            dSon_cell = dict() # dSon_cell[(x,x,x)][1,2,3]: shape: (nao_max, nao_max)
-            for iedge in index_list:
-                tar = edge_index_HS_dSon_tmp[1][iedge]
-                icell = cell_shift_HS_dSon_tmp[iedge]
-                if tar == 0:
-                    continue
-                if icell not in dSon_cell:        
-                    dSon_cell[icell] = dict()
-                if icell == (0,0,0):
-                    dSon_cell[icell][tar] = (Son_cell[icell][tar]-Son_HS_dSon_tmp[0]) / self.dSon_delta_r
-                # else:   # We do not need to calculate dSon for other cells, because we only need dSon for the central cell (0,0,0) to calculate the gradient matrix.
-                #     dSon_cell[icell][tar] = (Son_cell[icell][tar]-Son_cell[icell][0]) / self.dSon_delta_r
-            dSon[Element(each).Z] = dSon_cell
-            print(f"Finished on-site overlap gradient calculation for element: {each}.")
+                folder.mkdir()
+            except FileExistsError:
+                # Isolate retries from stale output, even if a command exits zero prematurely.
+                folder = Path(tempfile.mkdtemp(prefix="run-", dir=str(folder)))
+            print(f"Computing dSon for {element} in {folder}", flush=True)
+            lattice = np.array(self.unitcell_latt)
+            positions = np.tile(np.dot([0.5, 0.5, 0.5], lattice), (4, 1))
+            positions[1:] += np.eye(3) * self.dSon_delta_r
+            atoms = {"chemical_symbols": [element] * 4, "positions": positions, "cell": lattice}
+            try:
+                self._calculate_dSon_overlap(folder, atoms)
+                norbs = self.atomic_orb_len_list[index]
+                dSon[Element(element).Z] = self._read_dSon(folder / "HS.json", norbs)
+            except Exception as exc:
+                raise RuntimeError(f"Error(3005): dSon failed for {element} in {folder}: {exc}") from exc
+            print(f"Finished on-site overlap gradient calculation for element: {element}.")
         return dSon
 
     def _gen_dSbar(self, nabla_S, dSon, cell_index_map_reduced):
@@ -378,6 +400,13 @@ class _GradientMixin:
         dSon_dir = os.path.join(work_dir, 'dSon')
         grad_mat_path = os.path.join(work_dir, 'grad_mat.npy')
         grad_mat_sparse_path = os.path.join(work_dir, 'grad_mat_sparse.npy')
+        _, cell_index_map_reduced, s2u_list_reduced, cell_shift_of_each_atom_in_sc, p2s_indices = self._extract_mat_info_sc(self.mat_info_sc)
+
+        # Validate all external calculations before loading the large supercell arrays.
+        dSon = self._gen_dSon(dSon_dir)
+        print("Loading supercell data for gradient calculation.", flush=True)
+        self._load_gradient_dataset()
+
         # get orbits mask matrix
         orb_mask_mat = self.orb_mask[:,None] * self.orb_mask[None,:]   # shape: [natoms_uc*nao_max, natoms_uc*nao_max]
         if self.spinor_mode == 'collinear':
@@ -387,8 +416,6 @@ class _GradientMixin:
         else:
             H_reshape_shape = (-1, self.nao_max, self.nao_max)
         ######################################## Gather H and S ########################################
-        os.chdir(work_dir)
-        _, cell_index_map_reduced, s2u_list_reduced, cell_shift_of_each_atom_in_sc, p2s_indices = self._extract_mat_info_sc(self.mat_info_sc)
         if self.use_prediction:
             if self.spinor_mode == 'nc':
                 pred_Hon_sc, pred_Hoff_sc, pred_iHon_sc, pred_iHoff_sc = self._gen_pred_Hon_Hoff_sc()
@@ -451,10 +478,7 @@ class _GradientMixin:
         ######################################## dS and dH ########################################
         nabla_H, nabla_S, H_unperturb, S_unperturb = self._gen_dS_dH(H_all, S_all)
         print("Finished computing gradients of Hamiltonian and overlap.")
-        ######################################## dSon calulation ########################################
-        dSon = self._gen_dSon(dSon_dir)
         ######################################## Gradient matrix calculation ########################################
-        os.chdir(work_dir)
         grad_mat = self._gen_grad_mat_dense(H_unperturb, S_unperturb,
                                             nabla_H, nabla_S, dSon,
                                             cell_index_map_reduced, self.spinor_mode)

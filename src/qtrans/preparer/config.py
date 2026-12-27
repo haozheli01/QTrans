@@ -370,6 +370,29 @@ class _PreparerConfigMixin:
         except Exception as e:
             raise IOError(f"Error(2001): Failed to write {name}: {e}")
 
+    def _load_gradient_dataset(self):
+        """Load supercell graphs and optional predictions on the computing rank."""
+        try:
+            if self.graph_data_sc_path.endswith(".npz"):
+                with np.load(self.graph_data_sc_path, allow_pickle=True) as archive:
+                    graph_data = archive["graph"].item()
+            else:
+                with open(self.graph_data_sc_path, "rb") as f:
+                    graph_data = pickle.load(f)
+            self.graph_dataset = [graph_data[k] for k in sorted(graph_data)]
+        except Exception as exc:
+            raise InputParameterError(1011, "grad_epc", "graph_data_sc_path", exc) from exc
+
+        ndisplacements = 3 * self.natoms_uc * (2 if self.fd_method == "central" else 1)
+        if len(self.graph_dataset) != ndisplacements + 1:
+            raise InputParameterError(1011, "grad_epc", "graph_data_sc_path")
+        if self.use_prediction:
+            size = self.nao_max * (2 if self.spinor_mode == "nc" else 1)
+            try:
+                self.pred_H_sc = np.load(self.pred_H_sc_path).reshape(-1, size, size)
+            except Exception as exc:
+                raise InputParameterError(1012, "grad_epc", "pred_H_sc_path", exc) from exc
+
     def _initial_grad_epc(self):
         self.dSon_delta_r = self.dSon_delta_r * QTcts.ANGtoBOHR
         self.epc_sc_auto_length = self.epc_sc_auto_length * QTcts.ANGtoBOHR
@@ -399,33 +422,14 @@ class _PreparerConfigMixin:
                     raise InputParameterError(1010, "grad_epc", "mat_info_sc_path")
             else:
                 raise InputParameterError(1010, "grad_epc", "mat_info_sc_path")
-            # load graph_data_sc
-            try:
-                if self.graph_data_sc_path.endswith(".npz"):
-                    graph_data = np.load(self.graph_data_sc_path, allow_pickle=True)['graph'].item()
-                elif self.graph_data_sc_path.endswith(".pkl"):
-                    with open(self.graph_data_sc_path, 'rb') as f:
-                        graph_data = pickle.load(f)
-                else:
-                    raise ValueError("Unsupported graph data format")
-                # in case of wrong index!
-                self.graph_dataset = [graph_data[k] for k in sorted(graph_data)]
-            except Exception as e:
-                raise InputParameterError(1011, "grad_epc", "graph_data_sc_path", e) from e
-            if self.fd_method == 'forward' and len(self.graph_dataset) != self.natoms_uc*3+1:
+            # Resolve inputs now, but defer large allocations to rank 0 after dSon.
+            self.graph_data_sc_path = os.path.abspath(self.graph_data_sc_path)
+            if not self.graph_data_sc_path.endswith((".npz", ".pkl")) or not os.path.isfile(self.graph_data_sc_path):
                 raise InputParameterError(1011, "grad_epc", "graph_data_sc_path")
-            elif self.fd_method == 'central' and len(self.graph_dataset) != self.natoms_uc*3*2+1:
-                raise InputParameterError(1011, "grad_epc", "graph_data_sc_path")
-            # load pred_H_sc if use_prediction
             if self.use_prediction:
-                try:
-                    if self.spinor_mode == 'nc':
-                        self.pred_H_sc = np.load(self.pred_H_sc_path).reshape(-1, self.nao_max * 2, self.nao_max * 2)
-                    else:
-                        self.pred_H_sc = np.load(self.pred_H_sc_path).reshape(-1, self.nao_max, self.nao_max)
-                except:
+                if not self.pred_H_sc_path or not os.path.isfile(self.pred_H_sc_path):
                     raise InputParameterError(1012, "grad_epc", "pred_H_sc_path")
-            
+                self.pred_H_sc_path = os.path.abspath(self.pred_H_sc_path)
         else:
             # Generate perturbed supercells
             if type(self.epc_sc_matrix) == list:
