@@ -60,30 +60,59 @@ class _OutputMixin:
         return k_vec, k_dist, k_node, hsk_labels_plot
 
     def _read_dispersion(self, filepath:str):
+        """Read electronic energies in eV from a path matrix or legacy band blocks."""
         nks = len(self.high_symmetry_k_vecs)
+        if self.spinor_mode not in ('none', 'nc', 'collinear'):
+            raise NotImplementedError(f"Unsupported spinor mode: {self.spinor_mode}")
+        collinear = self.spinor_mode == 'collinear'
+        nspin = 2 if collinear else 1
         try:
-            data = np.loadtxt(filepath)
-        except Exception as e:
-            raise IOError(f"Error(6013): Failed to read band dispersion from {filepath} : e")
-        nks_data = np.unique(data[:,0])
-        if nks != nks_data:
-            raise RuntimeError("Error(7005): The number of k-points in the provided band dispersion does not match nks_path in the dispersion block.")
-        enks:np.ndarray = data[:,1:]
-        ndim = data.shape[1]
-        if self.spinor_mode == 'none' and ndim == 1:
-            enks = enks.reshape(-1, nks) # (nbands, nks)
-            if self.rank == 0:
-                print(f"Reading band dispersion for non-magnetic system from {filepath}")
-                print(f"{enks.shape[0]} bands are readed.")
-        elif self.spinor_mode == 'collinear' and ndim == 2:
-            enks = enks.reshape(-1, nks, 2) # (nbands, nks, 2)
-            if self.rank == 0:
-                print(f"Reading band dispersion for collinear system from {filepath}")
-                print(f"{enks.shape[0]} bands are readed.")
-            enks = np.transpose(enks, (2, 0, 1)) # (2, nbands, nks)
+            with open(filepath) as fin:
+                columns = None
+                for line in fin:
+                    if line.startswith(("# k_path", "# q_path")):
+                        columns = line.split()[2:]
+                        break
+                    if line.strip() and not line.startswith("#"):
+                        fin.seek(0)
+                        break
+                data = np.loadtxt(fin, ndmin=2)
+        except (OSError, ValueError) as exc:
+            raise IOError(f"Error(6013): Failed to read band dispersion from {filepath}: {exc}") from exc
+
+        nrows, ncols = data.shape
+        if not nks or not nrows or ncols < 2 or (ncols - 1) % nspin:
+            raise ValueError(f"Invalid band dispersion shape {data.shape} for {self.spinor_mode}")
+        if columns is not None:
+            if collinear:
+                valid = all(
+                    up.startswith("band_") and up.endswith("_up(eV)")
+                    and down == up.replace("_up(eV)", "_down(eV)")
+                    for up, down in zip(columns[::2], columns[1::2])
+                )
+            else:
+                valid = all(name.startswith("band_") and name.endswith("(eV)")
+                            and not name.endswith(("_up(eV)", "_down(eV)")) for name in columns)
+            if len(columns) != ncols - 1 or not valid:
+                raise ValueError(f"Inconsistent band columns for {self.spinor_mode} in {filepath}")
+        if nrows == nks:
+            # Each pair of adjacent spin columns belongs to the same band.
+            bands = data[:, 1:].reshape(nks, -1, nspin).transpose(2, 1, 0)
+        elif columns is None and ncols == nspin + 1 and nrows % nks == 0:
+            blocks = data.reshape(-1, nks, ncols)
+            if not np.all(blocks[:, :, 0] == blocks[0, :, 0]):
+                raise ValueError(f"Inconsistent k paths in legacy band blocks in {filepath}")
+            bands = blocks[:, :, 1:].transpose(2, 0, 1)
         else:
-            raise NotImplementedError(f"The function _read_dispersion is not implemented for spinor_mode {self.spinor_mode}")
-        return enks
+            raise RuntimeError(f"Error(7005): Band dispersion in {filepath} does not match {nks} k-points.")
+        return bands if collinear else bands[0]
+
+    def _output_write_dispersion_matrix(self, fout:io.TextIOWrapper, values:np.ndarray, columns:List[str]):
+        """Write one row per path point, preserving the selected mode numbers."""
+        if values.shape != (len(self.high_symmetry_k_dist), len(columns) - 1):
+            raise ValueError(f"Dispersion shape {values.shape} does not match the path and column labels.")
+        fout.write("# " + "    ".join(columns) + "\n")
+        np.savetxt(fout, np.column_stack((self.high_symmetry_k_dist, values)), fmt="%.10f", delimiter="    ")
 
     def _output_write_band_format(self, fout:io.TextIOWrapper, data:np.ndarray):
         # data: shape (nbands, ncols-1, nks) or (nbands, nks)
@@ -99,25 +128,30 @@ class _OutputMixin:
 
     def _output_dispersion(self, data:np.ndarray, mode:str, infos=np.ndarray):
         if mode == 'band':
-            # data: shape (2, nbands, nks) or (nbands, nks)
-            data = data * QTcts.HARTREEtoEV
-            data_shape = data.shape
-            nbands = data_shape[-2]
-            if len(data_shape) == 3:
-                data = np.transpose(data, (1,0,2))
+            # The spectral-function workflow returns its own active band set.
+            indices = (self.bands_indices if self.disp_renormalize else self.dispersion_select_index) + 1
+            if data.ndim == 3:
+                # (spin, band, k) -> (k, band * spin)
+                values = data.transpose(2, 1, 0).reshape(data.shape[-1], -1)
+                labels = [f"band_{i}_{spin}(eV)" for i in indices for spin in ("up", "down")]
+            else:
+                values = data.T
+                labels = [f"band_{i}(eV)" for i in indices]
             filename = os.path.join(self.outdir, "bands.dispersion")
             with open(filename, 'w') as fout:
                 fout.write(f"# k_label: {' '.join(self.high_symmetry_labels)}\n")
                 fout.write(f"# k_node: {'  '.join(f'{k:.10f}' for k in self.high_symmetry_k_nodes)}\n")
-                self._output_write_band_format(fout, data)
+                self._output_write_dispersion_matrix(fout, values * QTcts.HARTREEtoEV, ["k_path", *labels])
         elif mode == 'phonon':
-            # data: shape (nbranches, nqs)
-            data = data.T * QTcts.HARTREEtoMEV
+            # Phonon energies already have shape (nqs, nbranches).
+            # Spectrum and lambda workflows return all branches in frequency order.
+            indices = range(data.shape[1]) if self.disp_renormalize or self.disp_lambda else self.dispersion_select_index
+            labels = [f"branch_{i + 1}(meV)" for i in indices]
             filename = os.path.join(self.outdir, "phbands.dispersion")
             with open(filename, 'w') as fout:
                 fout.write(f"# q_label: {' '.join(self.high_symmetry_labels)}\n")
                 fout.write(f"# q_node: {'  '.join(f'{round(k, 10)}' for k in self.high_symmetry_k_nodes)}\n")
-                self._output_write_band_format(fout, data)
+                self._output_write_dispersion_matrix(fout, data * QTcts.HARTREEtoMEV, ["q_path", *labels])
         elif mode == 'epc':
             freq_grid, _ = self._phonon_cal(self.high_symmetry_k_vecs)  # (nqs, nbranches)
             freq_grid = np.where(freq_grid > 0.0, freq_grid, 0.0) # to avoid imaginary frequency
