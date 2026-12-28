@@ -11,3 +11,6 @@ htmlcov/
 tests/
 /validation/
 /build
+
+# Sphinx build cache
+/docs/build/doctrees/
