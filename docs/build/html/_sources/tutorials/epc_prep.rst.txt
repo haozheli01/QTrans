@@ -21,6 +21,30 @@ previously generated outputs in ``ref/`` for comparison. Complete **QTrans** YAM
 configurations are shown below; replace ``/path/to/...`` with your installation
 paths. Parameters not specified in these files use the program defaults.
 
+**Choosing pseudopotentials and orbitals**
+
+Use the same unit-cell file and data directories in both ``grad-epc`` configurations.
+Each stage reads its own ``material.struct_path``. The species table printed at startup
+shows the source, the expected basis size per atom, and the selected files.
+
+* For an ABACUS ``STRU``, QTrans pairs the rows of ``ATOMIC_SPECIES`` and
+  ``NUMERICAL_ORBITAL`` in declaration order. It keeps the mass, pseudopotential
+  filename, optional pseudopotential type and orbital filename for each element.
+  Set ``abacus_dftdata_dir`` and ``abacus_orb_dir`` to the matching directories.
+* For an OpenMX ``.dat`` file, QTrans keeps the PAO specification and VPS name
+  from ``Definition.of.Atomic.Species``. Set ``openmx_dftdata_dir`` to the directory
+  containing ``PAO/`` and ``VPS/``. The YAML settings still control the functional
+  and data path. Check that the VPS valence agrees with the initial occupations.
+* Geometry-only inputs such as POSCAR use QTrans defaults. An incomplete native
+  species table raises an error. QTrans does not fill individual gaps from defaults.
+
+The selected files apply to every supercell and to the four-atom ``dSon`` structures.
+Missing files produce warnings during structure generation so the DFT calculations
+can run on a different machine. They must be present before ``dSon`` starts.
+QTrans compares orbital counts from the ABACUS orbital header or the OpenMX PAO
+specification with the selected ``nao_max`` basis. Equal counts alone cannot verify
+the orbital ordering or the suitability of the pseudopotentials.
+
 1. OpenMX: Al as the main example
 -------------------------------------
 
@@ -175,8 +199,19 @@ Unlike structure generation, this stage requires ``openmx_postprocess`` as
 well as ``read_openmx``. Obtain these tools from the
 `HamGNN project <https://github.com/QuantumLab-ZY/HamGNN/>`_.
 **QTrans** invokes these tools to compute the onsite
-overlap derivatives in ``dSon/``; finite differences of the electronic
+overlap derivatives in ``dSon/``. Finite differences of the electronic
 Hamiltonian alone are not sufficient in a nonorthogonal atomic-orbital basis.
+
+For both OpenMX and ABACUS, rank 0 computes and validates the onsite derivatives
+for every element before loading the supercell graphs and optional predicted
+Hamiltonians. Only then does it assemble the Hamiltonian and overlap matrices
+and take finite differences. The input paths and supercell mapping are checked
+before the external calculations start.
+
+The first run uses ``dSon/<element>/``. If that directory exists, QTrans creates
+a fresh ``run-*`` subdirectory there and prints its path. Previous results are
+preserved and never reused. For OpenMX, check ``log.out`` and ``read_openmx.out``
+in the printed directory if either command fails.
 
 From ``tutorials/Al/openmx/epc-prep/``, run with a single process:
 
@@ -429,6 +464,10 @@ The ``abacus_pp_path`` executable is invoked during the onsite-overlap
 calculation in ``dSon/``; use an executable compatible with this step and
 ensure the configured pseudopotential and orbital files are available.
 This example supplies the ABACUS executable through that parameter.
+Check ``dSon.out`` in the printed element directory if the command fails.
+This step uses one SCF iteration to obtain the overlap. QTrans checks the
+exit status, ``OUT.QTrans/running_scf.log``, the sparse overlap file and the
+three central-cell derivatives before loading the supercell graphs.
 
 Run from ``tutorials/Al/abacus/epc-prep/``:
 

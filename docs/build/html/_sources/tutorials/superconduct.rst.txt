@@ -99,8 +99,14 @@ the pairing spectrum or the critical-temperature formula. It does not set
 the electronic smearing width, which is controlled by ``smeark``.
 
 ``mus`` specifies the effective Coulomb pseudopotential :math:`\mu^*` as
-``[start, stop, step]``. The stop value is excluded, so this example evaluates
-0.05 through 0.24 in steps of 0.01. The phonon energy interval for
+``[start, stop, step]``. The scan includes ``stop`` when the step reaches it
+exactly in decimal arithmetic. The input above evaluates 21 values from
+0.05 through 0.25 in steps of 0.01.
+
+With ``[0.10, 0.20, 0.05]`` the grid contains 0.10, 0.15 and 0.20.
+Lowering the upper bound to 0.19 leaves just 0.10 and 0.15.
+
+The phonon energy interval for
 :math:`\alpha^2F(\omega)` is set by ``omega_range`` and ``omega_step``, both
 in meV.
 
@@ -118,7 +124,9 @@ Run from this directory so that the relative data paths resolve correctly.
 The reference run uses eight MPI ranks. Runtime depends on the hardware and
 parallel configuration.
 
-The current ``ref/kq30_sc.out`` reports:
+The reference file ``ref/kq30_sc.out`` was generated with the previous
+endpoint rule and ends at 0.24. Running the input above now adds a row
+for 0.25. The following values are from the reference file.
 
 .. code-block:: text
 

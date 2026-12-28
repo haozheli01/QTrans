@@ -204,8 +204,12 @@ Allen-Dynes workflow, it belongs to the shared transport configuration but does 
 the pairing spectrum or the critical-temperature formula. It does not set
 the electronic smearing width, which is controlled by <code class="docutils literal notranslate"><span class="pre">smeark</span></code>.</p>
 <p><code class="docutils literal notranslate"><span class="pre">mus</span></code> specifies the effective Coulomb pseudopotential <span class="math notranslate nohighlight">\(\mu^*\)</span> as
-<code class="docutils literal notranslate"><span class="pre">[start,</span> <span class="pre">stop,</span> <span class="pre">step]</span></code>. The stop value is excluded, so this example evaluates
-0.05 through 0.24 in steps of 0.01. The phonon energy interval for
+<code class="docutils literal notranslate"><span class="pre">[start,</span> <span class="pre">stop,</span> <span class="pre">step]</span></code>. The scan includes <code class="docutils literal notranslate"><span class="pre">stop</span></code> when the step reaches it
+exactly in decimal arithmetic. The input above evaluates 21 values from
+0.05 through 0.25 in steps of 0.01.</p>
+<p>With <code class="docutils literal notranslate"><span class="pre">[0.10,</span> <span class="pre">0.20,</span> <span class="pre">0.05]</span></code> the grid contains 0.10, 0.15 and 0.20.
+Lowering the upper bound to 0.19 leaves just 0.10 and 0.15.</p>
+<p>The phonon energy interval for
 <span class="math notranslate nohighlight">\(\alpha^2F(\omega)\)</span> is set by <code class="docutils literal notranslate"><span class="pre">omega_range</span></code> and <code class="docutils literal notranslate"><span class="pre">omega_step</span></code>, both
 in meV.</p>
 </section>
@@ -219,7 +223,9 @@ mpirun<span class="w"> </span>-np<span class="w"> </span><span class="m">8</span
 <p>Run from this directory so that the relative data paths resolve correctly.
 The reference run uses eight MPI ranks. Runtime depends on the hardware and
 parallel configuration.</p>
-<p>The current <code class="docutils literal notranslate"><span class="pre">ref/kq30_sc.out</span></code> reports:</p>
+<p>The reference file <code class="docutils literal notranslate"><span class="pre">ref/kq30_sc.out</span></code> was generated with the previous
+endpoint rule and ends at 0.24. Running the input above now adds a row
+for 0.25. The following values are from the reference file.</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Lambda = 0.3599351875817346
 Omega log = 22.853746572761303 meV
   mu        Tc (K)

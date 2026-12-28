@@ -140,18 +140,29 @@ The number of k-points along the path, <code class="docutils literal notranslate
 <code class="docutils literal notranslate"><span class="pre">bands.dispersion</span></code> contains the band structure data with the following format:</p>
 <div class="highlight-none notranslate"><div class="highlight"><pre><span></span># k_label: $GAMMA$ $X$ $U$ $K$ $GAMMA$ $L$ $W$ $X$
 # k_node: 0.0000000000  0.0973729602  0.1317995005  0.1914280173  0.2947076380  0.3790350952  0.4478881757  0.4965746558
-0.0000000000    -15.0936100706
-0.0004968008    -15.0935005007
-0.0009936016    -15.0931717829
-...
+# k_path    band_1(eV)    band_2(eV)    band_3(eV)    ...
+0.0000000000    -15.0936100706    -3.1638046320    -3.1638046162    ...
+0.0004968008    -15.0935005007    -3.1644929458    -3.1643020545    ...
 ...
 </pre></div>
 </div>
 <p>The first line contains the high-symmetry k-point labels, and the second line gives the corresponding positions along the band path.
-The remaining lines list the k-point distance (first column) and the energy values (second column).
-For collinear magnetic materials, the file includes three columns: the k-point distance (first column),
-the spin-up energy values (second column), and the spin-down energy values (third column).
+The third comment line names the columns. Each data row contains the distance along the path
+followed by the energies in eV at that k-point. Nonmagnetic and noncollinear calculations
+write one column per selected band. Collinear calculations write adjacent spin pairs
+in the order <code class="docutils literal notranslate"><span class="pre">band_1_up(eV)</span></code>, <code class="docutils literal notranslate"><span class="pre">band_1_down(eV)</span></code>, <code class="docutils literal notranslate"><span class="pre">band_2_up(eV)</span></code>, <code class="docutils literal notranslate"><span class="pre">band_2_down(eV)</span></code>, and so on.
+Band numbers follow the original one-based indices selected by <code class="docutils literal notranslate"><span class="pre">dispersion_select_index</span></code>
+for ordinary paths. With <code class="docutils literal notranslate"><span class="pre">disp_renormalize</span></code>, they follow the active <code class="docutils literal notranslate"><span class="pre">bands_indices</span></code> instead.
 All high-symmetry k-point labels and their fractional coordinates are listed in the file <code class="docutils literal notranslate"><span class="pre">ele_band.out</span></code>.</p>
+<p>Older files repeat the path in separate blocks for each band. To plot the new matrix
+directly, read all columns after the first without reshaping the rows.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib.pyplot</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">plt</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+
+<span class="n">data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">loadtxt</span><span class="p">(</span><span class="s2">"bands.dispersion"</span><span class="p">,</span> <span class="n">ndmin</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">plt</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">data</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">data</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">:])</span>
+</pre></div>
+</div>
 <p><code class="docutils literal notranslate"><span class="pre">high_symmetry_path.dat</span></code> stores the fractional coordinates of each k-point in the following format:</p>
 <div class="highlight-none notranslate"><div class="highlight"><pre><span></span># nks = 1000
 0.0000000000    0.0000000000    0.0000000000
@@ -210,7 +221,18 @@ The number of k-points along the path, <code class="docutils literal notranslate
 </pre></div>
 </div>
 <p>After the calculation, <strong>QTrans</strong> generates two output files: <code class="docutils literal notranslate"><span class="pre">phbands.dispersion</span></code> and <code class="docutils literal notranslate"><span class="pre">high_symmetry_path.dat</span></code>,
-similar to the case of electronic band dispersion. However, the unit of energy in <code class="docutils literal notranslate"><span class="pre">phbands.dispersion</span></code> is meV.</p>
+similar to the case of electronic band dispersion. For a line path, the first two comments
+give the q-point labels and node positions. The third comment and data rows look like this:</p>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span># q_path    branch_1(meV)    branch_2(meV)    branch_3(meV)    ...
+0.0000000000    -0.0000004370    0.0000010943    0.0000013335    ...
+0.0004968008    0.1920437727    0.1920437727    0.3273187469    ...
+...
+</pre></div>
+</div>
+<p>Each row contains the path distance and one energy in meV per selected phonon branch.
+The header retains the original one-based branch numbers. The <code class="docutils literal notranslate"><span class="pre">disp_renormalize</span></code> and
+<code class="docutils literal notranslate"><span class="pre">disp_lambda</span></code> workflows output all branches. Negative values are preserved.
+The same plotting example works with <code class="docutils literal notranslate"><span class="pre">phbands.dispersion</span></code> in place of <code class="docutils literal notranslate"><span class="pre">bands.dispersion</span></code>.</p>
 <p>We can also plot the phonon dispersion of Si, as shown in Figure 2.</p>
 <figure class="align-default" id="id2">
 <a class="reference internal image-reference" href="../_images/band_Si_ph.png"><img alt="band_Si_ph.png" src="../_images/band_Si_ph.png" style="width: 450px; height: 450px;" />

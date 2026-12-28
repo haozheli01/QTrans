@@ -437,7 +437,9 @@ dos block
    :default: 0
    :block: dos
 
-    Specifies the smearing method for density of states (DOS) calculations.
+    Electronic DOS uses a Fermi-level search and accepts only ``0`` and ``-99``.
+    Broadened phonon DOS also supports ``-1`` and orders ``1`` through ``10``.
+    Unsupported selectors cause a configuration error.
     Read :ref:`tutorials/smearing method <tutorial-smearing>` for more details.
 
 :ref:`Back to top <cal_title_keywords>`
@@ -873,7 +875,9 @@ transport block
    :default: 0
    :block: transport
 
-    The type of gaussian function. Read :ref:`tutorials/Smearing method <tutorial-smearing>`
+    Fermi-level searches require ``0`` or ``-99``. Delta kernels alone also
+    support ``-1`` and orders ``1`` through ``10``. Unsupported selectors
+    cause a configuration error. Read :ref:`tutorials/Smearing method <tutorial-smearing>`
     for more details.
 
 :ref:`Back to top <cal_title_keywords>`
@@ -1109,8 +1113,14 @@ superconductivity block
    :default: [0.05, 0.25, 0.01]
    :block: superconductivity
 
-    The effective Coulomb potentials in Allen-Dynes formula.
-    Should be given as **[min, max, step]**.
+    Dimensionless Coulomb pseudopotentials :math:`\mu^*` for the Allen-Dynes
+    formula. Supply ``[start, stop, step]`` as three finite numbers with
+    ``0 <= start < stop`` and ``step > 0``.
+
+    The grid includes ``stop`` only when a whole number of steps reaches it
+    in decimal arithmetic. For example, ``[0.10, 0.20, 0.05]`` gives 0.10,
+    0.15 and 0.20, while ``[0.10, 0.19, 0.05]`` gives 0.10 and 0.15.
+    The default grid contains 21 values from 0.05 through 0.25.
 
 :ref:`Back to top <cal_title_keywords>`
 

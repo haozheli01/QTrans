@@ -227,3 +227,35 @@ windows, and smearing parameters as appropriate. Once the underlying
 datasets are converged, reuse them for different temperatures, carrier
 concentrations, and calculation modes. See :doc:`input_keywords` for input
 details and :doc:`tutorials` for complete examples.
+
+Reading the timing report
+-------------------------
+
+Both ``QTrans_run`` and ``QTrans_prep`` print the local start time and end
+with a ``TIME STATISTICS`` table, start and finish timestamps, and total
+wall time. Timing is automatic. The command-line total includes YAML loading,
+module imports, initialization, calculation and the final timing exchange.
+For example, the first ``grad-epc`` step generates supercells during
+``_initial_grad_epc``, inside initialization.
+
+Each row accumulates all calls to a major function or stage. Times include
+child calls, external programs and any MPI waits inside that stage. Divide
+the row time by the job wall time to obtain ``PER/%``. Nested rows overlap,
+so their percentages can add up to more than 100%.
+
+* In serial runs, ``TIME/s`` is cumulative wall time in seconds.
+* In MPI runs, ``MAX/s`` and ``MEAN/s`` summarize the cumulative times of
+  the ``RANKS`` processes that executed the stage. ``MAX_RANK`` identifies
+  the slowest participant. Its time determines ``PER/%``, its call count
+  appears in ``CALLS``, and ``AVG/s`` is its average time per call.
+
+Rank 0 writes the same statistics at full precision to ``time.json`` in
+``basic.outdir``. Subsequent runs use ``time-1.json``, ``time-2.json`` and
+so on. Each record in ``timings`` contains the module, function, timings,
+call count and rank statistics. In serial runs both ``max_s`` and ``mean_s``
+equal the cumulative time.
+
+Caught errors can produce a partial report with ``status`` set to
+``failed``. Check ``reporting_ranks`` for the number of processes included.
+Startup errors can occur before an output directory is available. In that
+case, consult the log. Abrupt termination may prevent any final report.

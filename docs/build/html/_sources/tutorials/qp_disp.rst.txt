@@ -56,17 +56,30 @@ After the calculation, **QTrans** will generate two output files: ``bands.disper
 
     # k_label: $GAMMA$ $X$ $U$ $K$ $GAMMA$ $L$ $W$ $X$
     # k_node: 0.0000000000  0.0973729602  0.1317995005  0.1914280173  0.2947076380  0.3790350952  0.4478881757  0.4965746558
-    0.0000000000    -15.0936100706
-    0.0004968008    -15.0935005007
-    0.0009936016    -15.0931717829
-    ...
+    # k_path    band_1(eV)    band_2(eV)    band_3(eV)    ...
+    0.0000000000    -15.0936100706    -3.1638046320    -3.1638046162    ...
+    0.0004968008    -15.0935005007    -3.1644929458    -3.1643020545    ...
     ...
 
 The first line contains the high-symmetry k-point labels, and the second line gives the corresponding positions along the band path.
-The remaining lines list the k-point distance (first column) and the energy values (second column).
-For collinear magnetic materials, the file includes three columns: the k-point distance (first column),
-the spin-up energy values (second column), and the spin-down energy values (third column).
+The third comment line names the columns. Each data row contains the distance along the path
+followed by the energies in eV at that k-point. Nonmagnetic and noncollinear calculations
+write one column per selected band. Collinear calculations write adjacent spin pairs
+in the order ``band_1_up(eV)``, ``band_1_down(eV)``, ``band_2_up(eV)``, ``band_2_down(eV)``, and so on.
+Band numbers follow the original one-based indices selected by ``dispersion_select_index``
+for ordinary paths. With ``disp_renormalize``, they follow the active ``bands_indices`` instead.
 All high-symmetry k-point labels and their fractional coordinates are listed in the file ``ele_band.out``.
+
+Older files repeat the path in separate blocks for each band. To plot the new matrix
+directly, read all columns after the first without reshaping the rows.
+
+.. code-block:: python
+
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    data = np.loadtxt("bands.dispersion", ndmin=2)
+    plt.plot(data[:, 0], data[:, 1:])
 
 ``high_symmetry_path.dat`` stores the fractional coordinates of each k-point in the following format:
 
@@ -139,7 +152,20 @@ Launch the **QTrans** calculation with:
     mpirun -np 8 QTrans_run --config ./input-ph.yaml > ph_band.out
 
 After the calculation, **QTrans** generates two output files: ``phbands.dispersion`` and ``high_symmetry_path.dat``,
-similar to the case of electronic band dispersion. However, the unit of energy in ``phbands.dispersion`` is meV.
+similar to the case of electronic band dispersion. For a line path, the first two comments
+give the q-point labels and node positions. The third comment and data rows look like this:
+
+.. code-block:: none
+
+    # q_path    branch_1(meV)    branch_2(meV)    branch_3(meV)    ...
+    0.0000000000    -0.0000004370    0.0000010943    0.0000013335    ...
+    0.0004968008    0.1920437727    0.1920437727    0.3273187469    ...
+    ...
+
+Each row contains the path distance and one energy in meV per selected phonon branch.
+The header retains the original one-based branch numbers. The ``disp_renormalize`` and
+``disp_lambda`` workflows output all branches. Negative values are preserved.
+The same plotting example works with ``phbands.dispersion`` in place of ``bands.dispersion``.
 
 We can also plot the phonon dispersion of Si, as shown in Figure 2.
 

@@ -147,6 +147,8 @@ block_name2:
 <a class="reference internal" href="#prep-openmx-dftdata-dir"><span class="std std-ref">openmx_dftdata_dir</span></a>,
 <a class="reference internal" href="#prep-abacus-path"><span class="std std-ref">abacus_path</span></a>,
 <a class="reference internal" href="#prep-abacus-pp-path"><span class="std std-ref">abacus_pp_path</span></a>,
+<a class="reference internal" href="#prep-abacus-dftdata-dir"><span class="std std-ref">abacus_dftdata_dir</span></a>,
+<a class="reference internal" href="#prep-abacus-orb-dir"><span class="std std-ref">abacus_orb_dir</span></a>,
 <a class="reference internal" href="#prep-jx-path"><span class="std std-ref">jx_path</span></a></p>
 </div></blockquote>
 <p><strong>Block &lt;material&gt;:</strong></p>
@@ -261,7 +263,8 @@ block_name2:
 <div class="param-card software_path docutils container" id="prep-openmx-dftdata-dir">
 <div class="param-header">openmx_dftdata_dir</div><div class="param-meta">Options: <code><b><i>*STRING*</i></b></code><br>Default: <code>./</code></div><div class="param-desc docutils container">
 <blockquote>
-<div><p>Directory containing OpenMX pseudopotentials and orbital basis files.</p>
+<div><p>OpenMX data root containing <code class="docutils literal notranslate"><span class="pre">PAO/</span></code> and <code class="docutils literal notranslate"><span class="pre">VPS/</span></code>. This path sets
+<code class="docutils literal notranslate"><span class="pre">DATA.PATH</span></code> in generated inputs.</p>
 </div></blockquote>
 </div>
 <div class="param-block">software path</div></div>
@@ -277,7 +280,25 @@ block_name2:
 <div class="param-card software_path docutils container" id="prep-abacus-pp-path">
 <div class="param-header">abacus_pp_path</div><div class="param-meta">Options: <code><b><i>*STRING*</i></b></code><br>Default: <code>./abacus_postprocess</code></div><div class="param-desc docutils container">
 <blockquote>
-<div><p>The path to the abacus_postprocess executable.</p>
+<div><p>Executable used to obtain the ABACUS overlap matrix for <code class="docutils literal notranslate"><span class="pre">dSon</span></code>.</p>
+</div></blockquote>
+</div>
+<div class="param-block">software path</div></div>
+<p><a class="reference internal" href="#prep-title-keywords"><span class="std std-ref">Back to top</span></a></p>
+<div class="param-card software_path docutils container" id="prep-abacus-dftdata-dir">
+<div class="param-header">abacus_dftdata_dir</div><div class="param-meta">Options: <code><b><i>*STRING*</i></b></code><br>Default: <code>./</code></div><div class="param-desc docutils container">
+<blockquote>
+<div><p>Directory containing the pseudopotential files listed in <code class="docutils literal notranslate"><span class="pre">ATOMIC_SPECIES</span></code>.
+Used as <code class="docutils literal notranslate"><span class="pre">pseudo_dir</span></code> in the generated <code class="docutils literal notranslate"><span class="pre">dSon</span></code> input.</p>
+</div></blockquote>
+</div>
+<div class="param-block">software path</div></div>
+<p><a class="reference internal" href="#prep-title-keywords"><span class="std std-ref">Back to top</span></a></p>
+<div class="param-card software_path docutils container" id="prep-abacus-orb-dir">
+<div class="param-header">abacus_orb_dir</div><div class="param-meta">Options: <code><b><i>*STRING*</i></b></code><br>Default: <code>./</code></div><div class="param-desc docutils container">
+<blockquote>
+<div><p>Directory containing the files listed in <code class="docutils literal notranslate"><span class="pre">NUMERICAL_ORBITAL</span></code>.
+Used as <code class="docutils literal notranslate"><span class="pre">orbital_dir</span></code> in the generated <code class="docutils literal notranslate"><span class="pre">dSon</span></code> input.</p>
 </div></blockquote>
 </div>
 <div class="param-block">software path</div></div>
@@ -294,9 +315,12 @@ block_name2:
 <section id="material-block">
 <h3>material block<a class="headerlink" href="#material-block" title="Link to this heading"></a></h3>
 <div class="param-card material docutils container" id="prep-struct-path">
-<div class="param-header">struct_path</div><div class="param-meta">Options: <code>POSCAR | *.vasp | *.xsf | *.dat | *.npz</code><br>Default: <code>./POSCAR</code></div><div class="param-desc docutils container">
+<div class="param-header">struct_path</div><div class="param-meta">Options: <code>POSCAR | *.vasp | *.xsf | *.dat | *.npz | STRU | *.stru</code><br>Default: <code>./POSCAR</code></div><div class="param-desc docutils container">
 <blockquote>
-<div><p>The path to the structure file.</p>
+<div><p>The path to the structure file. For <code class="docutils literal notranslate"><span class="pre">grad-epc</span></code>, use the same structure in
+the supercell and gradient stages. ABACUS STRU and OpenMX input files supply
+element-specific pseudopotentials and orbitals. Geometry-only inputs use
+the built-in definitions. See <a class="reference internal" href="../tutorials/epc_prep.html#tutorial-epc-grad-prep"><span class="std std-ref">EPC Gradient Matrix Preparation</span></a>.</p>
 <table class="custom-table center-align-text docutils align-default" id="struct-path-table">
 <caption><span class="caption-text">Supported Structure File Formats</span><a class="headerlink" href="#struct-path-table" title="Link to this table"></a></caption>
 <tbody>
@@ -312,7 +336,10 @@ block_name2:
 <tr class="row-even"><td><p>.dat</p></td>
 <td><p>OpenMX input file</p></td>
 </tr>
-<tr class="row-odd"><td><p>.npz</p></td>
+<tr class="row-odd"><td><p>STRU, .stru</p></td>
+<td><p>ABACUS structure file</p></td>
+</tr>
+<tr class="row-even"><td><p>.npz</p></td>
 <td><p>HamGNN graph data file</p></td>
 </tr>
 </tbody>
@@ -402,7 +429,7 @@ preparer input validation does not yet accept this option.</p></li>
 <div class="param-block">material</div></div>
 <p><a class="reference internal" href="#prep-title-keywords"><span class="std std-ref">Back to top</span></a></p>
 <div class="param-card material docutils container" id="prep-nao-max">
-<div class="param-header">nao_max</div><div class="param-meta">Options: <code>13 | 14 | 15 | 19 | 26 | 27 | 40</code><br>Default: <code>26</code></div><div class="param-desc docutils container">
+<div class="param-header">nao_max</div><div class="param-meta">Options: <code>13 | 14 | 15 | 19 | 26 | 27 | 40 | 44</code><br>Default: <code>26</code></div><div class="param-desc docutils container">
 <blockquote>
 <div><p>Determines which predefined atomic orbital basis set to use,
 based on the specified integer value and <a class="reference internal" href="#prep-dft-software"><span class="std std-ref">DFT_software</span></a>.
@@ -437,6 +464,9 @@ More details can be found in <a class="reference internal" href="ao_define.html#
 </tr>
 <tr class="row-odd"><td><p>abacus_40</p></td>
 <td><p><strong>ABACUS</strong> basis set specifying a maximum of <strong>40</strong> orbitals per element</p></td>
+</tr>
+<tr class="row-even"><td><p>abacus_44</p></td>
+<td><p><strong>ABACUS</strong> basis set specifying a maximum of <strong>44</strong> orbitals per element</p></td>
 </tr>
 </tbody>
 </table>

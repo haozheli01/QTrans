@@ -50,6 +50,8 @@ Blocks
             :ref:`openmx_dftdata_dir <prep_openmx_dftdata_dir>`,
             :ref:`abacus_path <prep_abacus_path>`,
             :ref:`abacus_pp_path <prep_abacus_pp_path>`,
+            :ref:`abacus_dftdata_dir <prep_abacus_dftdata_dir>`,
+            :ref:`abacus_orb_dir <prep_abacus_orb_dir>`,
             :ref:`jx_path <prep_jx_path>`
 
         **Block <material>:**
@@ -181,7 +183,8 @@ software_path block
    :default: ./
    :block: software_path
 
-    Directory containing OpenMX pseudopotentials and orbital basis files.
+    OpenMX data root containing ``PAO/`` and ``VPS/``. This path sets
+    ``DATA.PATH`` in generated inputs.
 
 :ref:`Back to top <prep_title_keywords>`
 
@@ -201,7 +204,29 @@ software_path block
    :default: ./abacus_postprocess
    :block: software_path
 
-    The path to the abacus_postprocess executable.
+    Executable used to obtain the ABACUS overlap matrix for ``dSon``.
+
+:ref:`Back to top <prep_title_keywords>`
+
+.. _prep_abacus_dftdata_dir:
+.. param-card:: abacus_dftdata_dir
+   :options: <b><i>*STRING*</i></b>
+   :default: ./
+   :block: software_path
+
+    Directory containing the pseudopotential files listed in ``ATOMIC_SPECIES``.
+    Used as ``pseudo_dir`` in the generated ``dSon`` input.
+
+:ref:`Back to top <prep_title_keywords>`
+
+.. _prep_abacus_orb_dir:
+.. param-card:: abacus_orb_dir
+   :options: <b><i>*STRING*</i></b>
+   :default: ./
+   :block: software_path
+
+    Directory containing the files listed in ``NUMERICAL_ORBITAL``.
+    Used as ``orbital_dir`` in the generated ``dSon`` input.
 
 :ref:`Back to top <prep_title_keywords>`
 
@@ -220,11 +245,14 @@ material block
 
 .. _prep_struct_path:
 .. param-card:: struct_path
-   :options: POSCAR | *.vasp | *.xsf | *.dat | *.npz
+   :options: POSCAR | *.vasp | *.xsf | *.dat | *.npz | STRU | *.stru
    :default: ./POSCAR
    :block: material
 
-    The path to the structure file.
+    The path to the structure file. For ``grad-epc``, use the same structure in
+    the supercell and gradient stages. ABACUS STRU and OpenMX input files supply
+    element-specific pseudopotentials and orbitals. Geometry-only inputs use
+    the built-in definitions. See :ref:`tutorial-epc-grad-prep`.
 
     .. list-table:: Supported Structure File Formats
         :header-rows: 0
@@ -240,6 +268,8 @@ material block
           - XCrySDen structure file
         * - .dat
           - OpenMX input file
+        * - STRU, .stru
+          - ABACUS structure file
         * - .npz
           - HamGNN graph data file
 
@@ -341,7 +371,7 @@ material block
 
 .. _prep_nao_max:
 .. param-card:: nao_max
-   :options: 13 | 14 | 15 | 19 | 26 | 27 | 40
+   :options: 13 | 14 | 15 | 19 | 26 | 27 | 40 | 44
    :default: 26
    :block: material
 
@@ -374,6 +404,8 @@ material block
           - **ABACUS** basis set specifying a maximum of **27** orbitals per element
         * - abacus_40
           - **ABACUS** basis set specifying a maximum of **40** orbitals per element
+        * - abacus_44
+          - **ABACUS** basis set specifying a maximum of **44** orbitals per element
 
 :ref:`Back to top <prep_title_keywords>`
 

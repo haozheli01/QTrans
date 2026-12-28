@@ -63,6 +63,7 @@
 </li>
 <li class="toctree-l2"><a class="reference internal" href="#data-passed-to-calculation">Data passed to calculation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#calculation">Calculation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#reading-the-timing-report">Reading the timing report</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="tutorials.html">Tutorials</a></li>
@@ -320,6 +321,35 @@ windows, and smearing parameters as appropriate. Once the underlying
 datasets are converged, reuse them for different temperatures, carrier
 concentrations, and calculation modes. See <a class="reference internal" href="input_keywords.html"><span class="doc">Input Keywords</span></a> for input
 details and <a class="reference internal" href="tutorials.html"><span class="doc">Tutorials</span></a> for complete examples.</p>
+</section>
+<section id="reading-the-timing-report">
+<h2>Reading the timing report<a class="headerlink" href="#reading-the-timing-report" title="Link to this heading"></a></h2>
+<p>Both <code class="docutils literal notranslate"><span class="pre">QTrans_run</span></code> and <code class="docutils literal notranslate"><span class="pre">QTrans_prep</span></code> print the local start time and end
+with a <code class="docutils literal notranslate"><span class="pre">TIME</span> <span class="pre">STATISTICS</span></code> table, start and finish timestamps, and total
+wall time. Timing is automatic. The command-line total includes YAML loading,
+module imports, initialization, calculation and the final timing exchange.
+For example, the first <code class="docutils literal notranslate"><span class="pre">grad-epc</span></code> step generates supercells during
+<code class="docutils literal notranslate"><span class="pre">_initial_grad_epc</span></code>, inside initialization.</p>
+<p>Each row accumulates all calls to a major function or stage. Times include
+child calls, external programs and any MPI waits inside that stage. Divide
+the row time by the job wall time to obtain <code class="docutils literal notranslate"><span class="pre">PER/%</span></code>. Nested rows overlap,
+so their percentages can add up to more than 100%.</p>
+<ul class="simple">
+<li><p>In serial runs, <code class="docutils literal notranslate"><span class="pre">TIME/s</span></code> is cumulative wall time in seconds.</p></li>
+<li><p>In MPI runs, <code class="docutils literal notranslate"><span class="pre">MAX/s</span></code> and <code class="docutils literal notranslate"><span class="pre">MEAN/s</span></code> summarize the cumulative times of
+the <code class="docutils literal notranslate"><span class="pre">RANKS</span></code> processes that executed the stage. <code class="docutils literal notranslate"><span class="pre">MAX_RANK</span></code> identifies
+the slowest participant. Its time determines <code class="docutils literal notranslate"><span class="pre">PER/%</span></code>, its call count
+appears in <code class="docutils literal notranslate"><span class="pre">CALLS</span></code>, and <code class="docutils literal notranslate"><span class="pre">AVG/s</span></code> is its average time per call.</p></li>
+</ul>
+<p>Rank 0 writes the same statistics at full precision to <code class="docutils literal notranslate"><span class="pre">time.json</span></code> in
+<code class="docutils literal notranslate"><span class="pre">basic.outdir</span></code>. Subsequent runs use <code class="docutils literal notranslate"><span class="pre">time-1.json</span></code>, <code class="docutils literal notranslate"><span class="pre">time-2.json</span></code> and
+so on. Each record in <code class="docutils literal notranslate"><span class="pre">timings</span></code> contains the module, function, timings,
+call count and rank statistics. In serial runs both <code class="docutils literal notranslate"><span class="pre">max_s</span></code> and <code class="docutils literal notranslate"><span class="pre">mean_s</span></code>
+equal the cumulative time.</p>
+<p>Caught errors can produce a partial report with <code class="docutils literal notranslate"><span class="pre">status</span></code> set to
+<code class="docutils literal notranslate"><span class="pre">failed</span></code>. Check <code class="docutils literal notranslate"><span class="pre">reporting_ranks</span></code> for the number of processes included.
+Startup errors can occur before an output directory is available. In that
+case, consult the log. Abrupt termination may prevent any final report.</p>
 </section>
 </section>
 

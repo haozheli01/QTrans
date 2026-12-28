@@ -510,7 +510,9 @@ Read <a class="reference internal" href="../theory/smear_method.html#tutorial-sm
 <div class="param-card dos docutils container" id="cal-dos-gauss-type">
 <div class="param-header">dos_gauss_type</div><div class="param-meta">Options: <code>-99 | -1 | <b><i>*UNSIGNED INT*</i></b></code><br>Default: <code>0</code></div><div class="param-desc docutils container">
 <blockquote>
-<div><p>Specifies the smearing method for density of states (DOS) calculations.
+<div><p>Electronic DOS uses a Fermi-level search and accepts only <code class="docutils literal notranslate"><span class="pre">0</span></code> and <code class="docutils literal notranslate"><span class="pre">-99</span></code>.
+Broadened phonon DOS also supports <code class="docutils literal notranslate"><span class="pre">-1</span></code> and orders <code class="docutils literal notranslate"><span class="pre">1</span></code> through <code class="docutils literal notranslate"><span class="pre">10</span></code>.
+Unsupported selectors cause a configuration error.
 Read <a class="reference internal" href="../theory/smear_method.html#tutorial-smearing"><span class="std std-ref">tutorials/smearing method</span></a> for more details.</p>
 </div></blockquote>
 </div>
@@ -873,7 +875,9 @@ spectral energy grid. It is a numerical width, not a phonon temperature.</p>
 <div class="param-card transport docutils container" id="cal-gauss-type">
 <div class="param-header">gauss_type</div><div class="param-meta">Options: <code><b><i>*INT*</i></b></code><br>Default: <code>0</code></div><div class="param-desc docutils container">
 <blockquote>
-<div><p>The type of gaussian function. Read <a class="reference internal" href="../theory/smear_method.html#tutorial-smearing"><span class="std std-ref">tutorials/Smearing method</span></a>
+<div><p>Fermi-level searches require <code class="docutils literal notranslate"><span class="pre">0</span></code> or <code class="docutils literal notranslate"><span class="pre">-99</span></code>. Delta kernels alone also
+support <code class="docutils literal notranslate"><span class="pre">-1</span></code> and orders <code class="docutils literal notranslate"><span class="pre">1</span></code> through <code class="docutils literal notranslate"><span class="pre">10</span></code>. Unsupported selectors
+cause a configuration error. Read <a class="reference internal" href="../theory/smear_method.html#tutorial-smearing"><span class="std std-ref">tutorials/Smearing method</span></a>
 for more details.</p>
 </div></blockquote>
 </div>
@@ -1069,8 +1073,13 @@ for semiconductors. This parameter is only effective when
 <div class="param-card superconductivity docutils container" id="cal-mus">
 <div class="param-header">mus</div><div class="param-meta">Options: <code><b><i>*LIST[FLOAT, FLOAT, FLOAT]*</i></b></code><br>Default: <code>[0.05, 0.25, 0.01]</code></div><div class="param-desc docutils container">
 <blockquote>
-<div><p>The effective Coulomb potentials in Allen-Dynes formula.
-Should be given as <strong>[min, max, step]</strong>.</p>
+<div><p>Dimensionless Coulomb pseudopotentials <span class="math notranslate nohighlight">\(\mu^*\)</span> for the Allen-Dynes
+formula. Supply <code class="docutils literal notranslate"><span class="pre">[start,</span> <span class="pre">stop,</span> <span class="pre">step]</span></code> as three finite numbers with
+<code class="docutils literal notranslate"><span class="pre">0</span> <span class="pre">&lt;=</span> <span class="pre">start</span> <span class="pre">&lt;</span> <span class="pre">stop</span></code> and <code class="docutils literal notranslate"><span class="pre">step</span> <span class="pre">&gt;</span> <span class="pre">0</span></code>.</p>
+<p>The grid includes <code class="docutils literal notranslate"><span class="pre">stop</span></code> only when a whole number of steps reaches it
+in decimal arithmetic. For example, <code class="docutils literal notranslate"><span class="pre">[0.10,</span> <span class="pre">0.20,</span> <span class="pre">0.05]</span></code> gives 0.10,
+0.15 and 0.20, while <code class="docutils literal notranslate"><span class="pre">[0.10,</span> <span class="pre">0.19,</span> <span class="pre">0.05]</span></code> gives 0.10 and 0.15.
+The default grid contains 21 values from 0.05 through 0.25.</p>
 </div></blockquote>
 </div>
 <div class="param-block">superconductivity</div></div>
