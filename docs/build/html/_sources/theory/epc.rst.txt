@@ -194,6 +194,22 @@ selects ``forward`` or ``central``, and
 Forward differences are first-order accurate in :math:`\Delta u`; central
 differences are second-order accurate for smooth matrix elements.
 
+With :ref:`grad_symmetry <prep_grad_symmetry>`, a site permutation and a
+Cartesian operation :math:`Q` map a representative displacement :math:`u`
+to a requested signed Cartesian displacement. For each orbital block use
+
+.. math::
+
+    H(Qu)-H(0) \simeq D_i(Q)\,[H(u)-H(0)]_{ij}\,D_j(Q)^T,
+
+where the left side denotes the corresponding transformed block.
+Apply the same rule to :math:`S`. Transform both atomic images and the
+supercell translation before selecting the zero-translation block.
+Subtracting the equilibrium matrix with the same mapping removes static
+grid offsets that would otherwise be amplified by the inverse step.
+A finite grid can still change the response, so equality with independent
+SCFs is approximate. The electronic state must respect the chosen symmetry.
+
 The auxiliary matrix :math:`A` is assembled from overlap derivatives and
 additional on-site orbital derivative overlaps. On-site terms require
 separate treatment because moving both orbitals together leaves their

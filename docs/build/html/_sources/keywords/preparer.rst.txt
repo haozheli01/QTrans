@@ -72,6 +72,9 @@ Blocks
 
         **Block <grad_epc>:**
 
+            :ref:`grad_symmetry <prep_grad_symmetry>`,
+            :ref:`fd_method <prep_fd_method>`,
+            :ref:`symprec <prep_symprec>`,
             :ref:`dSon_delta_r <prep_dSon_delta_r>`,
             :ref:`grad_sparse_thr <prep_grad_sparse_thr>`,
             :ref:`epc_sc_matrix <prep_epc_sc_matrix>`,
@@ -442,6 +445,53 @@ scf_params block
 grad_epc block
 ^^^^^^^^^^^^^^^^
 
+.. _prep_grad_symmetry:
+.. param-card:: grad_symmetry
+   :options: True | False
+   :default: True
+   :block: grad_epc
+
+    Generate only symmetry-independent Cartesian displacements for
+    nonmagnetic ABACUS without SOC. Operations must preserve the supercell
+    periods. QTrans saves the mapping in ``perturb/mat_info_sc.npy`` and
+    identifies packed configurations by their coordinates. Keep the same
+    primitive atom order, periodic images, basis, step and SCF settings.
+    The SCF k and FFT grids need no extra input. Finite grids can break
+    the symmetry of the response. Check sensitive modes with full differences.
+
+    Set this option to ``False`` before generation for symmetry-breaking
+    fields, charge or orbital order, or inequivalent electronic states.
+    OpenMX, magnetic, SOC, prediction and force-constant workflows use full
+    displacements. Select these modes at generation time as well. A reduced
+    mapping requires a compatible reconstruction. Legacy mappings without
+    a symmetry plan continue to use all configurations.
+
+:ref:`Back to top <prep_title_keywords>`
+
+.. _prep_fd_method:
+.. param-card:: fd_method
+   :options: 'central' | 'forward'
+   :default: automatic
+   :block: grad_epc
+
+    Defaults to ``central`` for symmetry-enabled generation and ``forward``
+    for full generation and legacy mappings. A saved symmetry plan supplies
+    the method during reconstruction. An explicit value must agree with it.
+    For full central differences specify ``central`` at both stages.
+
+:ref:`Back to top <prep_title_keywords>`
+
+.. _prep_symprec:
+.. param-card:: symprec
+   :options: <b><i>*FLOAT*</i></b>
+   :default: 0.00001
+   :block: grad_epc
+
+    Distance tolerance in angstrom for spglib when planning displacements.
+    The separate ``material.symm_tol`` controls structure analysis.
+
+:ref:`Back to top <prep_title_keywords>`
+
 .. _prep_dSon_delta_r:
 .. param-card:: dSon_delta_r
    :options: <b><i>*FLOAT*</i></b>
@@ -456,7 +506,7 @@ grad_epc block
 .. _prep_grad_sparse_thr:
 .. param-card:: grad_sparse_thr
    :options: <b><i>*FLOAT*</i></b>
-   :default: 0.0001
+   :default: 0.00001
    :block: grad_epc
 
     The threshold (in Hartree/bohr) below which

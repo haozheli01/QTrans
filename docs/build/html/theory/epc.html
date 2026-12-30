@@ -254,6 +254,18 @@ selects <code class="docutils literal notranslate"><span class="pre">forward</sp
 <a class="reference internal" href="../keywords/preparer.html#prep-epc-sc-disp"><span class="std std-ref">epc_sc_disp</span></a> sets the displacement in angstrom.
 Forward differences are first-order accurate in <span class="math notranslate nohighlight">\(\Delta u\)</span>; central
 differences are second-order accurate for smooth matrix elements.</p>
+<p>With <a class="reference internal" href="../keywords/preparer.html#prep-grad-symmetry"><span class="std std-ref">grad_symmetry</span></a>, a site permutation and a
+Cartesian operation <span class="math notranslate nohighlight">\(Q\)</span> map a representative displacement <span class="math notranslate nohighlight">\(u\)</span>
+to a requested signed Cartesian displacement. For each orbital block use</p>
+<div class="math notranslate nohighlight">
+\[H(Qu)-H(0) \simeq D_i(Q)\,[H(u)-H(0)]_{ij}\,D_j(Q)^T,\]</div>
+<p>where the left side denotes the corresponding transformed block.
+Apply the same rule to <span class="math notranslate nohighlight">\(S\)</span>. Transform both atomic images and the
+supercell translation before selecting the zero-translation block.
+Subtracting the equilibrium matrix with the same mapping removes static
+grid offsets that would otherwise be amplified by the inverse step.
+A finite grid can still change the response, so equality with independent
+SCFs is approximate. The electronic state must respect the chosen symmetry.</p>
 <p>The auxiliary matrix <span class="math notranslate nohighlight">\(A\)</span> is assembled from overlap derivatives and
 additional on-site orbital derivative overlaps. On-site terms require
 separate treatment because moving both orbitals together leaves their

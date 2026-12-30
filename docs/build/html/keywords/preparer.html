@@ -169,7 +169,10 @@ block_name2:
 </div></blockquote>
 <p><strong>Block &lt;grad_epc&gt;:</strong></p>
 <blockquote>
-<div><p><a class="reference internal" href="#prep-dson-delta-r"><span class="std std-ref">dSon_delta_r</span></a>,
+<div><p><a class="reference internal" href="#prep-grad-symmetry"><span class="std std-ref">grad_symmetry</span></a>,
+<a class="reference internal" href="#prep-fd-method"><span class="std std-ref">fd_method</span></a>,
+<a class="reference internal" href="#prep-symprec"><span class="std std-ref">symprec</span></a>,
+<a class="reference internal" href="#prep-dson-delta-r"><span class="std std-ref">dSon_delta_r</span></a>,
 <a class="reference internal" href="#prep-grad-sparse-thr"><span class="std std-ref">grad_sparse_thr</span></a>,
 <a class="reference internal" href="#prep-epc-sc-matrix"><span class="std std-ref">epc_sc_matrix</span></a>,
 <a class="reference internal" href="#prep-epc-sc-auto-length"><span class="std std-ref">epc_sc_auto_length</span></a>,
@@ -503,6 +506,46 @@ based on this value and the lattice constants.</p>
 </section>
 <section id="grad-epc-block">
 <h3>grad_epc block<a class="headerlink" href="#grad-epc-block" title="Link to this heading"></a></h3>
+<div class="param-card grad_epc docutils container" id="prep-grad-symmetry">
+<div class="param-header">grad_symmetry</div><div class="param-meta">Options: <code>True | False</code><br>Default: <code>True</code></div><div class="param-desc docutils container">
+<blockquote>
+<div><p>Generate only symmetry-independent Cartesian displacements for
+nonmagnetic ABACUS without SOC. Operations must preserve the supercell
+periods. QTrans saves the mapping in <code class="docutils literal notranslate"><span class="pre">perturb/mat_info_sc.npy</span></code> and
+identifies packed configurations by their coordinates. Keep the same
+primitive atom order, periodic images, basis, step and SCF settings.
+The SCF k and FFT grids need no extra input. Finite grids can break
+the symmetry of the response. Check sensitive modes with full differences.</p>
+<p>Set this option to <code class="docutils literal notranslate"><span class="pre">False</span></code> before generation for symmetry-breaking
+fields, charge or orbital order, or inequivalent electronic states.
+OpenMX, magnetic, SOC, prediction and force-constant workflows use full
+displacements. Select these modes at generation time as well. A reduced
+mapping requires a compatible reconstruction. Legacy mappings without
+a symmetry plan continue to use all configurations.</p>
+</div></blockquote>
+</div>
+<div class="param-block">grad epc</div></div>
+<p><a class="reference internal" href="#prep-title-keywords"><span class="std std-ref">Back to top</span></a></p>
+<div class="param-card grad_epc docutils container" id="prep-fd-method">
+<div class="param-header">fd_method</div><div class="param-meta">Options: <code>'central' | 'forward'</code><br>Default: <code>automatic</code></div><div class="param-desc docutils container">
+<blockquote>
+<div><p>Defaults to <code class="docutils literal notranslate"><span class="pre">central</span></code> for symmetry-enabled generation and <code class="docutils literal notranslate"><span class="pre">forward</span></code>
+for full generation and legacy mappings. A saved symmetry plan supplies
+the method during reconstruction. An explicit value must agree with it.
+For full central differences specify <code class="docutils literal notranslate"><span class="pre">central</span></code> at both stages.</p>
+</div></blockquote>
+</div>
+<div class="param-block">grad epc</div></div>
+<p><a class="reference internal" href="#prep-title-keywords"><span class="std std-ref">Back to top</span></a></p>
+<div class="param-card grad_epc docutils container" id="prep-symprec">
+<div class="param-header">symprec</div><div class="param-meta">Options: <code><b><i>*FLOAT*</i></b></code><br>Default: <code>0.00001</code></div><div class="param-desc docutils container">
+<blockquote>
+<div><p>Distance tolerance in angstrom for spglib when planning displacements.
+The separate <code class="docutils literal notranslate"><span class="pre">material.symm_tol</span></code> controls structure analysis.</p>
+</div></blockquote>
+</div>
+<div class="param-block">grad epc</div></div>
+<p><a class="reference internal" href="#prep-title-keywords"><span class="std std-ref">Back to top</span></a></p>
 <div class="param-card grad_epc docutils container" id="prep-dson-delta-r">
 <div class="param-header">dSon_delta_r</div><div class="param-meta">Options: <code><b><i>*FLOAT*</i></b></code><br>Default: <code>0.001</code></div><div class="param-desc docutils container">
 <blockquote>
@@ -513,7 +556,7 @@ applied to compute the gradient of onsite overlap matrix elements.</p>
 <div class="param-block">grad epc</div></div>
 <p><a class="reference internal" href="#prep-title-keywords"><span class="std std-ref">Back to top</span></a></p>
 <div class="param-card grad_epc docutils container" id="prep-grad-sparse-thr">
-<div class="param-header">grad_sparse_thr</div><div class="param-meta">Options: <code><b><i>*FLOAT*</i></b></code><br>Default: <code>0.0001</code></div><div class="param-desc docutils container">
+<div class="param-header">grad_sparse_thr</div><div class="param-meta">Options: <code><b><i>*FLOAT*</i></b></code><br>Default: <code>0.00001</code></div><div class="param-desc docutils container">
 <blockquote>
 <div><p>The threshold (in Hartree/bohr) below which
 elements in the sparse gradient matrix are neglected.</p>

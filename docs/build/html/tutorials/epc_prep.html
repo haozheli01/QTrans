@@ -428,9 +428,15 @@ The complete <code class="docutils literal notranslate"><span class="pre">input_
 QTrans_prep<span class="w"> </span>--config<span class="w"> </span>input_epc_1.yaml<span class="w"> </span>&gt;<span class="w"> </span>grad_epc_1.out
 </pre></div>
 </div>
-<p>The generated <code class="docutils literal notranslate"><span class="pre">perturb/QTepc-0.dat</span></code> through <code class="docutils literal notranslate"><span class="pre">QTepc-3.dat</span></code> are ABACUS
-<code class="docutils literal notranslate"><span class="pre">STRU</span></code> files despite their <code class="docutils literal notranslate"><span class="pre">.dat</span></code> extension. Keep the accompanying
-<code class="docutils literal notranslate"><span class="pre">mat_info_sc.npy</span></code> for the final stage.</p>
+<p>The generated <code class="docutils literal notranslate"><span class="pre">perturb/QTepc-*.dat</span></code> files are ABACUS <code class="docutils literal notranslate"><span class="pre">STRU</span></code> inputs.
+Nonmagnetic scalar ABACUS uses <a class="reference internal" href="../keywords/preparer.html#prep-grad-symmetry"><span class="std std-ref">grad_symmetry</span></a>
+by default. The default difference method for this path is central.
+Run the equilibrium structure and every generated representative. Their
+original indices may have gaps. Keep the accompanying <code class="docutils literal notranslate"><span class="pre">mat_info_sc.npy</span></code>
+for the final stage. Use a fresh output directory for a different plan.</p>
+<p>To reproduce the historical four-structure Al reference, set
+<code class="docutils literal notranslate"><span class="pre">grad_symmetry:</span> <span class="pre">false</span></code> and <code class="docutils literal notranslate"><span class="pre">fd_method:</span> <span class="pre">forward</span></code> in both <code class="docutils literal notranslate"><span class="pre">grad_epc</span></code>
+blocks. For a full central control use <code class="docutils literal notranslate"><span class="pre">false</span></code> and <code class="docutils literal notranslate"><span class="pre">central</span></code> instead.</p>
 </section>
 <section id="step-2-run-abacus-and-pack-the-graphs">
 <h3>Step 2. Run ABACUS and pack the graphs<a class="headerlink" href="#step-2-run-abacus-and-pack-the-graphs" title="Link to this heading"></a></h3>
@@ -439,10 +445,13 @@ Provide matching <code class="docutils literal notranslate"><span class="pre">IN
 <code class="docutils literal notranslate"><span class="pre">ref/perturb/</span></code>. Update their pseudopotential and orbital paths and retain
 <code class="docutils literal notranslate"><span class="pre">basis_type</span> <span class="pre">lcao</span></code>, <code class="docutils literal notranslate"><span class="pre">calculation</span> <span class="pre">scf</span></code>, <code class="docutils literal notranslate"><span class="pre">suffix</span> <span class="pre">Al</span></code>, and
 <code class="docutils literal notranslate"><span class="pre">out_mat_hs2</span> <span class="pre">1</span></code>. With these files prepared in <code class="docutils literal notranslate"><span class="pre">perturb/</span></code>, run:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span>perturb/
-<span class="k">for</span><span class="w"> </span>i<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="m">3</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
-<span class="w">    </span>mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">"</span><span class="nv">$i</span><span class="s2">"</span>
-<span class="w">    </span>cp<span class="w"> </span><span class="s2">"QTepc-</span><span class="si">${</span><span class="nv">i</span><span class="si">}</span><span class="s2">.dat"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$i</span><span class="s2">/STRU"</span>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">set</span><span class="w"> </span>-e
+<span class="nb">cd</span><span class="w"> </span>perturb/
+<span class="k">for</span><span class="w"> </span>input<span class="w"> </span><span class="k">in</span><span class="w"> </span>QTepc-*.dat<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">    </span><span class="nv">i</span><span class="o">=</span><span class="si">${</span><span class="nv">input</span><span class="p">#QTepc-</span><span class="si">}</span>
+<span class="w">    </span><span class="nv">i</span><span class="o">=</span><span class="si">${</span><span class="nv">i</span><span class="p">%.dat</span><span class="si">}</span>
+<span class="w">    </span>mkdir<span class="w"> </span><span class="s2">"</span><span class="nv">$i</span><span class="s2">"</span>
+<span class="w">    </span>cp<span class="w"> </span><span class="s2">"</span><span class="nv">$input</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$i</span><span class="s2">/STRU"</span>
 <span class="w">    </span>cp<span class="w"> </span>INPUT<span class="w"> </span>KPT<span class="w"> </span><span class="s2">"</span><span class="nv">$i</span><span class="s2">/"</span>
 <span class="w">    </span><span class="o">(</span><span class="nb">cd</span><span class="w"> </span><span class="s2">"</span><span class="nv">$i</span><span class="s2">"</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>mpirun<span class="w"> </span>-np<span class="w"> </span><span class="m">16</span><span class="w"> </span>abacus<span class="w"> </span>&gt;<span class="w"> </span>abacus.out<span class="o">)</span>
 <span class="k">done</span>
@@ -483,8 +492,10 @@ Update its software paths before running:</p>
 <span class="nb">cd</span><span class="w"> </span>..
 </pre></div>
 </div>
-<p>Verify that all four supercells were packed in the original order. Compare
-with <code class="docutils literal notranslate"><span class="pre">ref/perturb/pack.out</span></code> and <code class="docutils literal notranslate"><span class="pre">ref/perturb/graph_data_QTrans.npz</span></code>.</p>
+<p>Verify that the packed count matches the generated files. Keep the original
+STRU images and all periodic graph edges. For the historical four-structure
+case keep the original order and compare with <code class="docutils literal notranslate"><span class="pre">ref/perturb/pack.out</span></code> and
+<code class="docutils literal notranslate"><span class="pre">ref/perturb/graph_data_QTrans.npz</span></code>.</p>
 </section>
 <section id="step-3-construct-the-abacus-gradients">
 <h3>Step 3. Construct the ABACUS gradients<a class="headerlink" href="#step-3-construct-the-abacus-gradients" title="Link to this heading"></a></h3>
@@ -523,8 +534,8 @@ three central-cell derivatives before loading the supercell graphs.</p>
 </pre></div>
 </div>
 <p>The outputs are <code class="docutils literal notranslate"><span class="pre">grad_mat.npy</span></code> and <code class="docutils literal notranslate"><span class="pre">grad_mat_sparse.npy</span></code>. Compare the
-completion log and matrices with <code class="docutils literal notranslate"><span class="pre">ref/grad_epc_2.out</span></code> and the reference
-matrix files.</p>
+completion log and matrices with the reference files only when using
+the same displacement scheme and SCF settings.</p>
 </section>
 </section>
 <section id="using-the-prepared-data">

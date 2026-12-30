@@ -368,9 +368,16 @@ From the tutorial repository root, run:
    cd tutorials/Al/abacus/epc-prep/
    QTrans_prep --config input_epc_1.yaml > grad_epc_1.out
 
-The generated ``perturb/QTepc-0.dat`` through ``QTepc-3.dat`` are ABACUS
-``STRU`` files despite their ``.dat`` extension. Keep the accompanying
-``mat_info_sc.npy`` for the final stage.
+The generated ``perturb/QTepc-*.dat`` files are ABACUS ``STRU`` inputs.
+Nonmagnetic scalar ABACUS uses :ref:`grad_symmetry <prep_grad_symmetry>`
+by default. The default difference method for this path is central.
+Run the equilibrium structure and every generated representative. Their
+original indices may have gaps. Keep the accompanying ``mat_info_sc.npy``
+for the final stage. Use a fresh output directory for a different plan.
+
+To reproduce the historical four-structure Al reference, set
+``grad_symmetry: false`` and ``fd_method: forward`` in both ``grad_epc``
+blocks. For a full central control use ``false`` and ``central`` instead.
 
 Step 2. Run ABACUS and pack the graphs
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -383,10 +390,13 @@ Provide matching ``INPUT`` and ``KPT`` files; reference templates are in
 
 .. code-block:: bash
 
+   set -e
    cd perturb/
-   for i in 0 1 2 3; do
-       mkdir -p "$i"
-       cp "QTepc-${i}.dat" "$i/STRU"
+   for input in QTepc-*.dat; do
+       i=${input#QTepc-}
+       i=${i%.dat}
+       mkdir "$i"
+       cp "$input" "$i/STRU"
        cp INPUT KPT "$i/"
        (cd "$i" && mpirun -np 16 abacus > abacus.out)
    done
@@ -430,8 +440,10 @@ Run from ``perturb/``:
    mpirun -np 4 QTrans_prep --config input.yaml > pack.out
    cd ..
 
-Verify that all four supercells were packed in the original order. Compare
-with ``ref/perturb/pack.out`` and ``ref/perturb/graph_data_QTrans.npz``.
+Verify that the packed count matches the generated files. Keep the original
+STRU images and all periodic graph edges. For the historical four-structure
+case keep the original order and compare with ``ref/perturb/pack.out`` and
+``ref/perturb/graph_data_QTrans.npz``.
 
 Step 3. Construct the ABACUS gradients
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -476,8 +488,8 @@ Run from ``tutorials/Al/abacus/epc-prep/``:
    QTrans_prep --config input_epc_2.yaml > grad_epc_2.out
 
 The outputs are ``grad_mat.npy`` and ``grad_mat_sparse.npy``. Compare the
-completion log and matrices with ``ref/grad_epc_2.out`` and the reference
-matrix files.
+completion log and matrices with the reference files only when using
+the same displacement scheme and SCF settings.
 
 Using the prepared data
 ---------------------------
