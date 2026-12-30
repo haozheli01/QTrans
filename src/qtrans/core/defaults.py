@@ -208,7 +208,9 @@ preparer_default_parameters:Dict[str, Dict[str, Any]] = {
         'mat_info_sc_path': None,
         'use_prediction': False,
         'gen_force_constants': False,
-        'fd_method': 'forward',
+        'fd_method': None,  # central with crystal symmetry, otherwise legacy forward
+        'grad_symmetry': True,
+        'symprec': 1.e-5,  # Angstrom
     },
     'graph_pack':{
         'HSout_filename': None,

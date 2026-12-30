@@ -91,7 +91,7 @@ def read_openmx_species_settings(filepath):
     return settings
 
 
-def _abacus_orbital_count(path, symbol):
+def read_abacus_shells(path, symbol):
     """Read radial multiplicities from the orbital header, independent of its filename."""
     shells = {}
     with path.open() as stream:
@@ -106,7 +106,7 @@ def _abacus_orbital_count(path, symbol):
                 shells[match[1].lower()] = int(match[2])
     if not shells:
         raise ValueError(f"{path}: missing orbital counts in ABACUS header")
-    return _orbital_count(shells)
+    return shells
 
 
 def _orbital_count(shells):
@@ -137,7 +137,7 @@ def check_species_files(symbol, settings, backend, potential_dir, orbital_dir, e
             raise FileNotFoundError(message)
         print(f"Warning: {message}")
     if backend == "abacus" and orb_path not in missing:
-        count = _abacus_orbital_count(orb_path, symbol)
+        count = _orbital_count(read_abacus_shells(orb_path, symbol))
     if count is not None and count != expected:
         raise ValueError(f"{symbol}: {settings['orbital']} specifies {count} orbitals, "
                          f"expected {expected} for the selected basis. Check nao_max and the orbital definition.")

@@ -131,7 +131,7 @@ def build_sparse_matrix(species, cell_shift, nao_max, Hon, Hoff, edge_index, Ham
     ncells = len(cell_shift_list)
 
     cell_index_map = {icell: i for i, icell in enumerate(cell_shift_list)}
-    cell_index = np.array([cell_index_map[icell] for icell in cell_shift_tuple_edge]) # len: (nedges, )
+    cell_index = np.array([cell_index_map[icell] for icell in cell_shift_tuple_edge], dtype=np.intp) # len: (nedges, )
     inv_cell_index = [cell_index_map[tuple(v)] for v in (-cell_shift_array).tolist()] # len: (ncells,)
 
     natoms = len(species)

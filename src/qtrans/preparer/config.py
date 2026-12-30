@@ -28,6 +28,7 @@ from qtrans.io.structure import read_xsf
 from qtrans.numerics.arrays import average_close_values
 from qtrans.parallel.mpi import local_stage
 from qtrans.preparer.registry import PREPARATION_MODES
+from qtrans.preparer.gradient_plan import make_plan, match_graphs, restore_plan
 import copy
 import glob
 import numpy as np
@@ -444,6 +445,10 @@ class _PreparerConfigMixin:
         except Exception as exc:
             raise InputParameterError(1011, "grad_epc", "graph_data_sc_path", exc) from exc
 
+        if self.gradient_plan is not None:
+            self.graph_dataset = match_graphs(self.graph_dataset, self.mat_info_sc,
+                                              self.gradient_plan, self.nao_max)
+            return
         ndisplacements = 3 * self.natoms_uc * (2 if self.fd_method == "central" else 1)
         if len(self.graph_dataset) != ndisplacements + 1:
             raise InputParameterError(1011, "grad_epc", "graph_data_sc_path")
@@ -462,6 +467,21 @@ class _PreparerConfigMixin:
         atomic_numbers = [Element(each).Z for each in self.atoms_label]
         unique_atomic_numbers, atomic_inverse = np.unique(atomic_numbers, return_inverse=True)
         nelements = len(unique_atomic_numbers)
+        # Manually initialized legacy preparers bypass the YAML defaults.
+        grad_symmetry = getattr(self, "grad_symmetry", False)
+        if type(grad_symmetry) is not bool:
+            raise ValueError("grad_epc.grad_symmetry must be a YAML boolean")
+        if self.fd_method not in (None, "central", "forward"):
+            raise InputParameterError(1018, "grad_epc", "fd_method")
+        if not np.isfinite(self.epc_sc_disp) or self.epc_sc_disp <= 0:
+            raise ValueError("epc_sc_disp must be finite and positive")
+        self.gradient_plan = None
+        reduce_scf = (grad_symmetry and self.DFT_software == "abacus"
+                      and self.spinor_mode == "none" and not self.use_prediction
+                      and not self.gen_force_constants)
+        if grad_symmetry and not reduce_scf and self.rank == 0:
+            print("Using full displacements. grad_symmetry requires nonmagnetic scalar "
+                  "ABACUS without predictions or force-constant generation.")
         if self.graph_data_sc_path:
             # calculate gradient matrix
             # find orb_mask
@@ -484,6 +504,21 @@ class _PreparerConfigMixin:
                     raise InputParameterError(1010, "grad_epc", "mat_info_sc_path")
             else:
                 raise InputParameterError(1010, "grad_epc", "mat_info_sc_path")
+            if "grad_symmetry" in self.mat_info_sc:
+                if not reduce_scf:
+                    raise ValueError("Reduced mat_info_sc.npy requires grad_symmetry: true and "
+                                     "scalar ABACUS without predictions or force constants")
+                self.fd_method = self.fd_method or self.mat_info_sc["grad_symmetry"]["method"]
+                self.gradient_plan = restore_plan(
+                    self.mat_info_sc, self.unitcell_latt, self.atoms_pos_frac,
+                    atomic_numbers, self.fd_method, self.epc_sc_disp)
+                if self.rank == 0:
+                    print(f"Using saved crystal symmetry plan ({self.fd_method}).")
+            else:
+                # Existing archives have no symmetry plan. Use every graph.
+                self.fd_method = self.fd_method or "forward"
+                if self.rank == 0:
+                    print(f"Using full displacement dataset ({self.fd_method}).")
             # Resolve inputs now, but defer large allocations to rank 0 after dSon.
             self.graph_data_sc_path = os.path.abspath(self.graph_data_sc_path)
             if not self.graph_data_sc_path.endswith((".npz", ".pkl")) or not os.path.isfile(self.graph_data_sc_path):
@@ -493,6 +528,7 @@ class _PreparerConfigMixin:
                     raise InputParameterError(1012, "grad_epc", "pred_H_sc_path")
                 self.pred_H_sc_path = os.path.abspath(self.pred_H_sc_path)
         else:
+            self.fd_method = self.fd_method or ("central" if reduce_scf else "forward")
             # Generate perturbed supercells
             if type(self.epc_sc_matrix) == list:
                 if len(self.epc_sc_matrix) != 3:
@@ -510,12 +546,7 @@ class _PreparerConfigMixin:
                     print("Automatically generate supercell matrix for electron-phonon-coupling gradient matrix calculation.")
             else:
                 raise InputParameterError(1006, "grad_epc", "epc_sc_matrix")
-            if self.fd_method == 'forward':
-                num_supercells = 1 + 3 * self.natoms_uc
-            elif self.fd_method == 'central':
-                num_supercells = 1 + 3 * self.natoms_uc * 2
-            else:
-                raise InputParameterError(1018, "grad_epc", "fd_method")
+            num_supercells = 1 + 3 * self.natoms_uc * (2 if self.fd_method == "central" else 1)
             if self.rank == 0:
                 print("Electron-Phonon Coupling Settings:")
                 print("  Supercell Size          : {:<3} * {:<3} * {:<3}".format(*self.epc_sc_matrix))
@@ -600,13 +631,11 @@ class _PreparerConfigMixin:
                     sc_atoms_dict['atomic_mag_constrained'] = np.concatenate([sc_magconstrains_dict[z] for z in sc_magconstrains_dict.keys()], axis=0)
             
             nbr_shift_of_cell = np.array(nbr_shift_of_cell) # shape: (ncells, 3)
-            # get openmx input file names that need to generate
+            # Keep full-set numbering so existing SCFs can be reused.
             index_dig = len(str(num_supercells - 1))
             QTrans_input_names = [os.path.join(perturb_folder_path, f"QTepc-{istruct:0{index_dig}d}.dat") for istruct in range(num_supercells)]
             # index 0 structure is the unperturbed supercell
             kpt_size = (np.ceil(np.array(self.scf_uc_kpt) / np.array(self.epc_sc_matrix))).astype(int)
-            if self.rank == 0:
-                self._write_epc_supercell(QTrans_input_names[0], sc_atoms_dict, kpt_size)
             # Initialize the mapping between supercell and unitcell
             cell_shift_list = [] # len: (natoms_sc, 3)
             s2u_list = [] # len: (natoms_sc,)
@@ -614,6 +643,8 @@ class _PreparerConfigMixin:
                 cell_shift_list += cell_shift_map[z]
                 s2u_list += s2u_map[z]
             p2s_indices  = [index for (index, item) in enumerate(cell_shift_list) if item == (0,0,0)]
+            if reduce_scf:
+                p2s_indices.sort(key=s2u_list.__getitem__)
             # Save matrix information
             cell_shift_array = np.array(list(cell_index_map.keys()))
             cell_shift_of_each_atom = np.array(cell_shift_list)
@@ -624,21 +655,32 @@ class _PreparerConfigMixin:
                         's2u_list': np.array(s2u_list), # shape: (natoms_sc,)
                         'cell_shift_of_each_atom': cell_shift_of_each_atom # shape: (natoms_sc,)
                         }
-            if self.rank == 0:
-                np.save(os.path.join(perturb_folder_path, 'mat_info_sc.npy'), mat_info)
-                # perturb the atoms in the (0,0,0) cell of the supercell
-                # TODO: mpi write openmx input files
-                vectors = np.identity(3) * self.epc_sc_disp
-                for i, idx in enumerate(p2s_indices):
-                    for j in range(3):
-                        temp = copy.deepcopy(sc_atoms_dict)
-                        temp['positions'][idx] += vectors[j]
-                        istruct = 3*i + j + 1
-                        self._write_epc_supercell(QTrans_input_names[istruct], temp, kpt_size)
-                        if self.fd_method == 'central':
-                            temp['positions'][idx] -= vectors[j] * 2
-                            istruct += 3 * self.natoms_uc
-                            self._write_epc_supercell(QTrans_input_names[istruct], temp, kpt_size)
+            with local_stage(self.comm, "Gradient displacement generation"):
+                if self.rank != 0:
+                    return
+                selected = list(range(num_supercells))
+                if reduce_scf:
+                    meta = make_plan(self.unitcell_latt, self.atoms_pos_frac, atomic_numbers,
+                                     self.epc_sc_matrix, self.fd_method, self.epc_sc_disp, self.symprec)
+                    mat_info["grad_symmetry"] = meta
+                    selected = sorted({0, *(s for s, _ in meta["targets"].values())})
+                    print(f"Crystal symmetry: {len(selected)} of {num_supercells} SCFs including equilibrium")
+                    print("Selected QTepc indices:", *selected)
+                    print("Assuming the electronic state respects crystal symmetry. "
+                          "For broken symmetry set grad_symmetry: false.")
+                    stale = set(perturb_folder_path.glob("QTepc-*.dat")) - {
+                        Path(QTrans_input_names[i]) for i in selected}
+                    if stale:
+                        raise ValueError("Other QTepc inputs already exist. Use a new outdir "
+                                         "to avoid mixing displacement sets.")
+                self._write_epc_supercell(QTrans_input_names[0], sc_atoms_dict, kpt_size)
+                for istruct in selected[1:]:
+                    atom, axis = divmod((istruct-1) % (3*self.natoms_uc), 3)
+                    sign = 1 if istruct <= 3*self.natoms_uc else -1
+                    temp = copy.deepcopy(sc_atoms_dict)
+                    temp["positions"][p2s_indices[atom], axis] += sign*self.epc_sc_disp
+                    self._write_epc_supercell(QTrans_input_names[istruct], temp, kpt_size)
+                np.save(perturb_folder_path / "mat_info_sc.npy", mat_info)
 
     def _initial_graph_pack(self):
         self.pack_atomic_force = self.pack_atomic_force

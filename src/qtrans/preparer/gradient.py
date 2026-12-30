@@ -9,6 +9,8 @@ from qtrans.io.abacus import read_abacus_input
 from qtrans.io.abacus import write_abacus_input
 from qtrans.io.abacus import read_abacus_image_shifts, correct_abacus_graph_images
 from qtrans.io.openmx import write_openmx_input
+from qtrans.io.species_settings import read_abacus_shells
+from qtrans.numerics.gradient_symmetry import central_gradients
 from qtrans.numerics.sparse import build_sparse_matrix
 from qtrans.numerics.sparse import build_sparse_matrix_collinear_split
 from qtrans.numerics.sparse import build_sparse_matrix_soc
@@ -399,6 +401,31 @@ class _GradientMixin:
                                 grad_mat_dict[(icell,jcell,iatom,idir)] = (sparse_matrix.data.copy(), sparse_matrix.indices.copy(), sparse_matrix.indptr.copy())
         return grad_mat_dict
 
+    @timed("Gradient")
+    def _gen_symmetry_gradient(self, dSon):
+        """Stream signed responses into the standard dense gradient layout."""
+        shells = {}
+        for symbol in dict.fromkeys(self.atoms_label):
+            path = Path(self.abacus_orb_dir) / self.species_settings[symbol]["orbital"]
+            channels = read_abacus_shells(path, symbol)
+            shells[symbol] = tuple(channels.get(c, 0) for c in "spdfghi")
+        species = self.mat_info_sc["species"]
+        padding = [np.sort(basis_def_dicts[self.basis_label][z]) for z in species]
+        onsite = [[dSon[z][(0, 0, 0)][axis] for axis in (1, 2, 3)] for z in species]
+        gradients = central_gradients(
+            self.graph_dataset, self.gradient_plan, self.mat_info_sc,
+            [shells[s] for s in self.atoms_label], padding, self.epc_sc_disp, onsite,
+            forward=self.fd_method == "forward")
+        nc = len(self.mat_info_sc["cell_index_map"])
+        n = self.norbs
+        dense = np.empty((nc, nc, n, n, self.natoms_uc, 3))
+        for atom, axis, matrix in gradients:
+            if not np.isfinite(matrix).all():
+                raise ValueError(f"Non-finite gradient for atom {atom+1}, direction {axis}")
+            dense[..., atom, axis] = matrix.reshape(nc, n, nc, n).swapaxes(1, 2)
+        del self.graph_dataset
+        return dense
+
     def _gen_grad_mat_epc(self):
         # This function is serial
         # Note: xxx_path include filename, xxx_dir is a folder.
@@ -413,6 +440,20 @@ class _GradientMixin:
         print("Loading supercell data for gradient calculation.", flush=True)
         self._load_gradient_dataset()
 
+        if self.gradient_plan is not None:
+            grad_mat = self._gen_symmetry_gradient(dSon)
+        else:
+            grad_mat = self._gen_full_gradient(dSon, cell_index_map_reduced, s2u_list_reduced,
+                                               cell_shift_of_each_atom_in_sc, p2s_indices)
+        with section("IO", "save_gradient"):
+            np.save(file=grad_mat_path, arr=grad_mat)
+        grad_mat_dict = self._gen_grad_mat_sparse_from_dense(grad_mat, self.spinor_mode)
+        with section("IO", "save_gradient"):
+            np.save(file=grad_mat_sparse_path, arr=grad_mat_dict)
+        print("Finished computing the gradient matrix.")
+
+    def _gen_full_gradient(self, dSon, cell_index_map_reduced, s2u_list_reduced,
+                           cell_shift_of_each_atom_in_sc, p2s_indices):
         # get orbits mask matrix
         orb_mask_mat = self.orb_mask[:,None] * self.orb_mask[None,:]   # shape: [natoms_uc*nao_max, natoms_uc*nao_max]
         if self.spinor_mode == 'collinear':
@@ -489,12 +530,7 @@ class _GradientMixin:
         grad_mat = self._gen_grad_mat_dense(H_unperturb, S_unperturb,
                                             nabla_H, nabla_S, dSon,
                                             cell_index_map_reduced, self.spinor_mode)
-        with section("IO", "save_gradient"):
-            np.save(file=grad_mat_path, arr=grad_mat)
-        grad_mat_dict = self._gen_grad_mat_sparse_from_dense(grad_mat, self.spinor_mode)
-        with section("IO", "save_gradient"):
-            np.save(file=grad_mat_sparse_path, arr=grad_mat_dict)
-        print("Finished computing the gradient matrix.")
+        return grad_mat
 
     def prep_grad_mat_epc(self):
         if self.graph_data_sc_path:
