@@ -63,6 +63,11 @@ class Model:
 
 class SpectraTest(unittest.TestCase):
     def test_phonon_self_energy_sparse(self):
+        for spinor in (False, True):
+            with self.subTest(spinor=spinor):
+                self.check_phonon_self_energy(spinor)
+
+    def check_phonon_self_energy(self, spinor):
         from qtrans.calculator.epc import _EPCMixin
         from qtrans.calculator.transport.common import _TransportCommonMixin
 
@@ -73,7 +78,11 @@ class SpectraTest(unittest.TestCase):
         c._get_match_table = _TransportCommonMixin._get_match_table.__get__(c)
         c._epc_cal_element = _EPCMixin._epc_cal_element.__get__(c)
         sparse = c.grad_mat
-        dense = np.zeros((2, 2, 2, 2, 1, 3))
+        if spinor:
+            c.spinor_mode, c.soc_switch = 'nc', True
+            sparse = {key: (data + 1j * data[::-1], idx, ptr)
+                      for key, (data, idx, ptr) in sparse.items()}
+        dense = np.zeros((2, 2, 2, 2, 1, 3), dtype=complex if spinor else float)
         for (i, j, atom, direction), (data, _, _) in sparse.items():
             dense[i, j, :, :, atom, direction] = [[data[0], data[1]], [data[2], 0.]]
         c._transport_prepare = lambda *a, **kw: (
@@ -99,6 +108,42 @@ class SpectraTest(unittest.TestCase):
         c._elec_cal_torch = lambda k: (original(k)[0] + 2., original(k)[1])
         for actual, ref in zip(run(True, 1), expected):
             np.testing.assert_allclose(actual, ref, rtol=1.e-10, atol=1.e-10)
+
+    def test_spinor_electron_self_energy_against_dense(self):
+        from qtrans.calculator.epc import _EPCMixin
+        from qtrans.calculator.transport.common import _TransportCommonMixin
+
+        c = Model()
+        c.comm, c.spinor_mode, c.soc_switch = MPI.COMM_SELF, 'nc', True
+        c._frac2car = np.asarray
+        c.cell_cut_list = [0, 1]
+        c._get_match_table = _TransportCommonMixin._get_match_table.__get__(c)
+        c._epc_cal_element = _EPCMixin._epc_cal_element.__get__(c)
+        sparse = {key: (data + 1j * data[::-1], idx, ptr)
+                  for key, (data, idx, ptr) in c.grad_mat.items()}
+        dense = np.zeros((2, 2, 2, 2, 1, 3), complex)
+        for (i, j, atom, axis), (data, _, _) in sparse.items():
+            dense[i, j, :, :, atom, axis] = [[data[0], data[1]], [data[2], 0.]]
+        active = np.array([True, False])
+        def correction(q, freq, modes, matches, initial, k, left, right, return_tmp1=False):
+            corr = matches * (.2 + .1j)
+            if return_tmp1:
+                return corr, np.einsum('jm,in->jimn', right.conj(), left)
+            return corr
+
+        c._get_LR_correction_kq = correction
+        c._transport_prepare = lambda *a, **kw: (
+            [-.06, .06], c.k, c.eigen, c.waves, None, [c.q], c.freq, c.vec, active)
+        prepared = ([-.06, .06], c.k, c.eigen, c.waves, c.q, c.weight_q, c.freq, c.vec, active)
+        c.grad_mat, c.epc_cache_mem = dense, 0
+        reference = spectrum._spectrum_function_electron_epc_dense(c, c.k, c.q)[2]
+        self.assertGreater(abs(reference).max(), 0.)
+        c.grad_mat = sparse
+        with patch.object(spectrum, '_prepare_electron_epc_self_energy_q_parallel',
+                          return_value=prepared):
+            for c.epc_cache_mem in (0, 1):
+                actual = spectrum._spectrum_function_electron_epc_sparse(c, c.k, c.q)[2]
+                np.testing.assert_allclose(actual, reference, rtol=1.e-11, atol=1.e-11)
 
     def test_pairing_filtered_batches(self):
         c = Model()

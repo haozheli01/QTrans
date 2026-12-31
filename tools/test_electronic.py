@@ -9,7 +9,7 @@ from scipy.linalg import eigh
 
 from qtrans.calculator import QTransCalculator
 from qtrans.calculator.electrons import (
-    band_energies, band_states, electron_energies, point_states,
+    band_energies, band_states, electron_energies, final_states, point_states,
 )
 from qtrans.config import apply_defaults
 from qtrans.core.defaults import calculator_default_parameters
@@ -162,26 +162,111 @@ class ElectronicTest(unittest.TestCase):
                 electron_energies(c, self.k)
             a[1, 0, 1] = saved
 
-    def test_collinear_and_spinor(self):
-        c = self.c
+    def test_collinear_channels(self):
+        c, k = self.c, self.k
         g = c.graph_data
         c.spinor_mode = 'collinear'
         g.H_cell = np.stack([g.H_cell, 2 * g.H_cell])
-        k = self.k[:3]
         e0, v0 = c._elec_cal_legacy(k)
         bands = np.array([3, 1])
-        e, v = band_states(c, k, bands)
-        np.testing.assert_array_equal(e, band_energies(c, k, bands))
-        for spin in range(2):
-            ids = bands + spin * c.norbs
-            np.testing.assert_array_equal(e[spin], e0[ids])
-            np.testing.assert_array_equal(v[spin], v0[:, ids])
+        with patch.object(c, '_elec_cal_legacy', wraps=c._elec_cal_legacy) as old:
+            e, v = band_states(c, k, bands)
+            np.testing.assert_allclose(e, band_energies(c, k, bands), atol=1.e-12, rtol=0)
+            for spin in range(2):
+                ids = bands + spin * c.norbs
+                np.testing.assert_allclose(e[spin], e0[ids], atol=1.e-12, rtol=0)
+                np.testing.assert_allclose(abs(v[spin]), abs(v0[:, ids]), atol=1.e-11, rtol=0)
+            for ids in ([35, 1, 63, 35, 0], [32], [31], np.arange(64)):
+                w, u = c._elec_cal_torch(k, bands=ids)
+                np.testing.assert_allclose(w, e0[ids], atol=1.e-12, rtol=0)
+                np.testing.assert_allclose(abs(u), abs(v0[:, ids]), atol=1.e-11, rtol=0)
+            old.assert_not_called()
+
+    def test_final_states_keep_q_order(self):
+        c, k, q = self.c, self.k[0], self.k
+        c.spinor_mode, c.k_batch_mem = 'collinear', 1
+        c.graph_data.H_cell = np.stack([c.graph_data.H_cell, 2 * c.graph_data.H_cell])
+        bands = np.array([3, 1])
+        expected = band_states(c, k + q, bands)
+        with patch.object(c, '_elec_cal_torch', wraps=c._elec_cal_torch) as solve:
+            states = list(final_states(c, k, q, bands))
+            self.assertEqual([len(call.args[0]) for call in solve.call_args_list], [16, 1])
+            self.assertEqual(list(final_states(c, k, q[:0], bands)), [])
+        for i, (e, v) in enumerate(states):
+            np.testing.assert_allclose(e, expected[0][..., i], rtol=0, atol=1.e-12)
+            np.testing.assert_allclose(abs(v), abs(expected[1][:, i]), rtol=0, atol=1.e-11)
+
+    def test_collinear_gap_is_channel_local(self):
+        c, k = self.c, self.k[:1]
+        g = c.graph_data
+        c.spinor_mode = 'collinear'
+        g.H_cell = np.stack([g.H_cell, g.H_cell])
+        g.H_cell[:, 1:] = 0.
+        g.S_cell[1:] = 0.
+        g.H_cell[1, 0, 6, 6] = 5.
+        with patch.object(c, '_elec_cal_legacy', wraps=c._elec_cal_legacy) as old:
+            band_states(c, k, [2])
+            c._elec_cal_torch(k, bands=[5])
+            old.assert_not_called()
+            band_states(c, k, [5])
+            old.assert_called_once()
+
+    def test_mixed_spinors(self):
+        c, k = self.c, self.k
         c.spinor_mode = 'nc'
-        g.H_cell = np.kron(np.eye(2), g.H_cell[0]).astype(complex)
+        g = c.graph_data
+        n = c.norbs
         c.norbs *= 2
-        e, v = point_states(c, k[0], bands)
-        self.assertEqual(v.shape, (2, 64))
-        np.testing.assert_array_equal(e, c._elec_cal_legacy(k[:1])[0][bands, 0])
+        h = np.kron(np.eye(2), g.H_cell).astype(complex)
+        h[0, n:, n:] += .3 * np.eye(n)
+        h[0, :n, n:] = (.2 + .05j) * np.eye(n)
+        h[0, n:, :n] = h[0, :n, n:].conj().T
+        h[1, 2, n + 5] = .07j
+        h[2, n + 5, 2] = -.07j
+        g.H_cell = h
+        e0, v0 = c._elec_cal_legacy(k)
+        hk = build_reciprocal_from_sparseMat(h, k, g.nbr_shift_of_cell)
+        sk = np.kron(np.eye(2), build_reciprocal_from_sparseMat(g.S_cell, k, g.nbr_shift_of_cell))
+        with patch.object(c, '_elec_cal_legacy', wraps=c._elec_cal_legacy) as old:
+            for bands in ([5, 3, 5], [0, 63], np.arange(64)):
+                e, v = band_states(c, k, bands)
+                np.testing.assert_allclose(e, e0[bands], atol=1.e-12, rtol=0)
+                np.testing.assert_allclose(electron_energies(c, k, bands), e, atol=1.e-12, rtol=0)
+                vec = v.swapaxes(1, 2)
+                residual = hk @ vec - (sk @ vec) * e.T[:, None, :]
+                self.assertLess(abs(residual).max(), 1.e-12)
+                overlap = v0[:, bands].conj() @ sk @ vec
+                np.testing.assert_allclose(abs(overlap), np.equal.outer(bands, bands)[None]
+                                           * np.ones_like(overlap.real), atol=1.e-11, rtol=0)
+            old.assert_not_called()
+
+    def test_spinor_doublet_and_complex_csr(self):
+        c, k = self.c, self.k
+        g = c.graph_data
+        c.spinor_mode = 'nc'
+        c.norbs *= 2
+        g.S_cell[1:] = 0.
+        g.H_cell[1:] = 0.
+        h = np.kron(np.eye(2), g.H_cell).astype(complex)
+        h[0, 2, 3] = h[0, 35, 34] = .2j
+        h[0, 3, 2] = h[0, 34, 35] = -.2j
+        g.H_cell = h
+        e0, v0 = c._elec_cal_legacy(k)
+        c._fourier_matrices = FourierMatrices(g, c.k_batch_mem * 1024**2)
+        c._fourier_matrices.consider_sparse = True
+        with patch.object(c, '_elec_cal_legacy', wraps=c._elec_cal_legacy) as old:
+            np.testing.assert_allclose(electron_energies(c, k, [4]), e0[[4]], atol=1.e-12, rtol=0)
+            self.assertTrue(c._fourier_matrices.sparse)
+            old.assert_not_called()
+            with patch('qtrans.numerics.electronic.eigh', wraps=eigh) as direct:
+                e, v = band_states(c, k, [4])
+                self.assertEqual(direct.call_count, 2)
+            np.testing.assert_array_equal(e, e0[[4]])
+            np.testing.assert_array_equal(v, v0[:, [4]])
+            self.assertEqual(old.call_count, len(k))
+            # This choice must not leak to the next energy-only request.
+            electron_energies(c, k, [4])
+            self.assertEqual(old.call_count, len(k))
 
 
 if __name__ == '__main__':

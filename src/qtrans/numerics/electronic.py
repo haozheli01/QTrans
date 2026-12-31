@@ -1,4 +1,4 @@
-"""Batched Fourier assembly and generalized Hermitian solves for scalar electrons."""
+"""Batched Fourier assembly and generalized Hermitian solves for scalar, collinear and spinor states."""
 
 import numpy as np
 import torch
@@ -32,7 +32,12 @@ class FourierMatrices:
         self.sources = (graph.H_cell, graph.S_cell)
         self.budget = budget
         self.n = graph.H_cell.shape[-1]
-        self.coefficients = [a.reshape(len(a), -1).T for a in self.sources]
+        # Collinear H has two independent channels. A spinor H is one
+        # coupled matrix, with a smaller, spin-independent overlap.
+        h, s = self.sources
+        channels = tuple(h) if h.ndim == 4 else (h,)
+        self.coefficients = [a.reshape(len(a), -1).T for a in (*channels, s)]
+        self.entries = sum(a.shape[0] for a in self.coefficients)
         self.sparse = False
         self.cache_bytes = 0
         # CSR helps large sparse problems, but conversion alone can cost more
@@ -46,10 +51,12 @@ class FourierMatrices:
 
     def _prepare(self):
         self.consider_sparse = False
-        nnz = sum(np.count_nonzero(a) for a in self.coefficients)
+        counts = [np.count_nonzero(a) for a in self.coefficients]
+        nnz = sum(counts)
         size = sum(a.size for a in self.coefficients)
         # Allow 64-bit indices and reserve half the budget for assembly.
-        estimate = 16 * nnz + 16 * (self.n**2 + 1)
+        estimate = sum((a.dtype.itemsize + 8) * count + 8 * (a.shape[0] + 1)
+                       for a, count in zip(self.coefficients, counts))
         if nnz > 0.25 * size or estimate > self.budget // 2:
             return
         self.coefficients = [csr_matrix(a) for a in self.coefficients]
@@ -63,7 +70,7 @@ class FourierMatrices:
             self._prepare()
         # The previous block may still be alive when the generator advances.
         # Budget two sets of H, S, phases and their transposed real views.
-        per_point = 64 * (self.n**2 + len(shifts))
+        per_point = 32 * self.entries + 64 * len(shifts)
         width = max(1, min(8, (self.budget - self.cache_bytes) // per_point))
         for start in range(0, len(points), width):
             k = points[start:start + width]
@@ -71,23 +78,19 @@ class FourierMatrices:
             # Interleave cos and sin columns so one real multiply per matrix
             # produces complex128 entries without upcasting all coefficients.
             p = np.ascontiguousarray(phase.T).view(np.float64)
-            h, s = (np.ascontiguousarray(a @ p).view(np.complex128).T.reshape(
-                len(k), self.n, self.n) for a in self.coefficients)
-            yield start, h, s
+            # Complex spin mixing needs the original phase, including sin.
+            blocks = []
+            for a in self.coefficients:
+                data = a @ phase.T if a.dtype.kind == 'c' else a @ p
+                blocks.append(np.ascontiguousarray(data).view(np.complex128).T)
+            overlap = blocks.pop().reshape(len(k), *self.sources[1].shape[-2:])
+            yield start, [b.reshape(len(k), self.n, self.n) for b in blocks], overlap
 
 
-def solve_scalar(calculator, points, bands, values_only, energies, waves):
-    """Fill (band,k) energies and optionally (k,band,orbital) wavefunctions."""
-    graph = calculator.graph_data
-    budget = int(getattr(calculator, 'k_batch_mem', DEFAULT_K_BATCH_MEM_MIB)) * 1024**2
-    matrices = getattr(calculator, '_fourier_matrices', None)
-    if matrices is None or not matrices.matches(graph, budget):
-        matrices = FourierMatrices(graph, budget)
-        calculator._fourier_matrices = matrices
-
+def _band_window(n, bands, values_only):
+    """Choose the driver and guard bands within one independent spectrum."""
     # Subset drivers still reduce the full matrix. For wide windows a full
     # divide-and-conquer solve followed by indexing is usually faster.
-    n = matrices.n
     pad = 0 if values_only else 1
     lo = max(0, int(bands.min()) - pad)
     hi = min(n - 1, int(bands.max()) + pad)
@@ -99,35 +102,86 @@ def solve_scalar(calculator, points, bands, values_only, energies, waves):
     take = bands - lo
     # Examine only gaps touching requested bands, including window boundaries.
     gaps = np.union1d(take[take > 0] - 1, take[bands < n - 1])
-    for start, h, s in matrices.blocks(points, graph.nbr_shift_of_cell):
-        for i, (a, b) in enumerate(zip(h, s), start):
-            # LAPACK reads only one triangle. Do not silently discard a
-            # materially different upper half on imperfect input graphs.
-            defect = np.maximum(np.max(np.abs(a - a.conj().T)),
-                                np.max(np.abs(b - b.conj().T)))
-            if not np.isfinite(defect):
-                raise ValueError('Non-finite electronic Hamiltonian or overlap.')
-            if defect > 1.e-12:
-                # Some OpenMX graphs contain small asymmetric terms. Reuse the
-                # fast Fourier assembly but preserve the old transformation.
-                w, v = transformed_eigh(a, b, values_only)
-                if values_only:
-                    energies[:, i] = w[bands]
-                    continue
-                w, v = w[lo:], v[:, lo:]
-            else:
-                # A finite defect above already excludes NaNs and infinities.
-                result = eigh(a, b, eigvals_only=values_only, check_finite=False, **options)
-                if values_only:
-                    energies[:, i] = result[take]
-                    continue
-                w, v = result
-            if not np.any(np.diff(w)[gaps] <= _NEAR_GAP):
-                energies[:, i] = w[take]
-                waves[i] = v[:, take].T
+    return lo, take, gaps, options
+
+
+def _solve_point(h, overlap, channels, values_only, energies, waves):
+    """Return False if a requested eigenvector needs the original gauge."""
+    # LAPACK reads only one triangle. On asymmetric input retain the old
+    # transformation, sharing the inverse overlap factor between both spins.
+    defect = np.max(np.abs(overlap - overlap.conj().T))
+    for spin, _, _ in channels:
+        a = h[spin]
+        defect = np.maximum(defect, np.max(np.abs(a - a.conj().T)))
+    if not np.isfinite(defect):
+        raise ValueError('Non-finite electronic Hamiltonian or overlap.')
+    asymmetric = defect > 1.e-12
+    if asymmetric:
+        selected = [h[spin] for spin, _, _ in channels]
+        batch = selected[0][None] if len(selected) == 1 else np.stack(selected)
+        full_e, full_v = transformed_eigh(batch, overlap, values_only)
+    for j, (spin, rows, window) in enumerate(channels):
+        lo, take, gaps, options = window
+        if asymmetric:
+            w = full_e[j, lo:]
+            if not values_only:
+                v = full_v[j, :, lo:]
+        else:
+            result = eigh(h[spin], overlap, eigvals_only=values_only, check_finite=False, **options)
+            if values_only:
+                energies[rows] = result[take]
                 continue
-            # A degenerate eigenbasis is not unique. Keep the original gauge
-            # for per-band observables, including a window cutting a multiplet.
-            w, v = calculator._elec_cal_legacy(points[i:i + 1])
-            energies[:, i] = w[bands, 0]
-            waves[i] = v[0, bands]
+            w, v = result
+        if not values_only:
+            if np.any(np.diff(w)[gaps] <= _NEAR_GAP):
+                return False
+            waves[rows] = v[:, take].T
+        energies[rows] = w[take]
+    return True
+
+
+def solve_electronic(calculator, points, bands, values_only, energies, waves):
+    """Fill (band,k) energies and optional (k,band,orbital) wavefunctions."""
+    graph = calculator.graph_data
+    budget = int(getattr(calculator, 'k_batch_mem', DEFAULT_K_BATCH_MEM_MIB)) * 1024**2
+    matrices = getattr(calculator, '_fourier_matrices', None)
+    if matrices is None or not matrices.matches(graph, budget):
+        matrices = FourierMatrices(graph, budget)
+        calculator._fourier_matrices = matrices
+
+    n = matrices.n
+    # Preserve arbitrary order and duplicates in the flattened up/down API.
+    # Coincident energies in opposite collinear channels do not mix.
+    if calculator.spinor_mode == 'collinear':
+        channels = []
+        for spin in range(2):
+            rows = np.flatnonzero(bands // n == spin)
+            if rows.size:
+                window = _band_window(n, bands[rows] - spin * n, values_only)
+                channels.append((spin, rows, window))
+    else:
+        channels = [(0, slice(None), _band_window(n, bands, values_only))]
+
+    spinor = calculator.spinor_mode == 'nc'
+    first_degenerate = False
+    for start, h, s in matrices.blocks(points, graph.nbr_shift_of_cell):
+        for j, overlap in enumerate(s):
+            i = start + j
+            if spinor:
+                # Expand S only at the current k, never in real space.
+                overlap = np.kron(np.eye(2), overlap)
+            if _solve_point([block[j] for block in h], overlap, channels, values_only,
+                            energies[:, i], None if values_only else waves[i]):
+                continue
+            # Reproduce the original gauge even if the window cuts a multiplet.
+            # In centrosymmetric nonmagnetic SOC systems every k can be paired.
+            # Avoid a second solve at every point of such a wave request.
+            if spinor and i == 0:
+                first_degenerate = True
+            paired = first_degenerate and i == 1
+            for index in range(i, len(points) if paired else i + 1):
+                w, v = calculator._elec_cal_legacy(points[index:index + 1])
+                energies[:, index] = w[bands, 0]
+                waves[index] = v[0, bands]
+            if paired:
+                return

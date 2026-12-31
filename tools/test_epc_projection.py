@@ -69,7 +69,7 @@ class ProjectionTest(unittest.TestCase):
 
     def test_path_output_reuses_signed_frequencies(self):
         from qtrans.calculator.workflows.epc import _EPCPlotMixin
-        for spin in ('none', 'collinear'):
+        for spin in ('none', 'collinear', 'nc'):
             c = Model(spin)
             c.rank, c.rank_size, c.comm = 0, 1, None
             c.high_symmetry_k_vecs, c.epc_path_fix_k = self.q, self.k
@@ -101,7 +101,7 @@ class ProjectionTest(unittest.TestCase):
                 epc_project_initial_sparse(cache, invalid, atoms)
 
     def test_path_against_pair_kernel(self):
-        for spin in ('none', 'collinear'):
+        for spin in ('none', 'collinear', 'nc'):
             for correction in ('off', '2D', '3D'):
                 for symm in (True, False):
                     with self.subTest(spin=spin, correction=correction, symm=symm):
@@ -132,6 +132,34 @@ class ProjectionTest(unittest.TestCase):
             c.epc_cache_mem = 0
             np.testing.assert_allclose(actual, c.epc_cal_path(k, self.q, *self.bands, is_sparse=True),
                                        rtol=1e-12, atol=1e-13)
+
+    def test_spinor_path_against_direct_dense_sum(self):
+        from qtrans.core.timing import JobTimer
+        c = Model('nc')
+        c.phonon_frequency_cutoff = .015
+        c.cell_cut_list = [0, 1, 2]
+        rng = np.random.default_rng(135)
+        gradient = {}
+        dense = np.zeros((3, 3, 4, 4, 2, 3), complex)
+        for key, (data, indices, ptr) in c.grad_mat.items():
+            i, j, atom, axis = key
+            gradient[key] = (data + 1j * rng.normal(size=len(data)), indices, ptr)
+            dense[i, j, :, :, atom, axis] = csr_matrix(gradient[key], shape=(4, 4)).toarray()
+        for correction in ('off', '2D', '3D'):
+            c.apply_correction = c.system_2D = correction == '2D'
+            c.quadrupole_correction = correction == '3D'
+            c.grad_mat, c.epc_cache_mem = dense, 0
+            expected = c.epc_cal_path(self.k, self.q, *self.bands, False, False)
+            self.assertGreater(expected.max(), 0.)
+            c.grad_mat = gradient
+            for budget in (0, 1):
+                c._timer = JobTimer(None)
+                c.epc_cache_mem = budget
+                actual = c.epc_cal_path(self.k, self.q, *self.bands, False, True)
+                np.testing.assert_allclose(actual, expected, rtol=1.e-12, atol=1.e-13)
+                stats = c._timer.epc_cache
+                self.assertEqual((stats.path_builds, stats.path_uses), (2 * budget, 4 * budget))
+                self.assertEqual(stats.budget_fallbacks, 1 - budget)
 
     def test_dense_cut_cells_and_complex_gradients(self):
         for spin in ('none', 'nc', 'collinear'):

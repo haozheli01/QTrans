@@ -1,9 +1,41 @@
 """Local short-range EPC projections for filtered k and q loops."""
 import numpy as np
+from scipy.sparse import csr_matrix
 
 from qtrans.core.epc_cache import cache_mib, cache_stats
 from qtrans.extensions import epc_project_initial_sparse, prepare_sparse_grad_cache
 from qtrans.extensions.native import has_epc_projection
+
+
+def projection_cache(gradient):
+    """QTrans stores every block of one gradient in the same numeric type."""
+    sample = next(iter(gradient.values()), None)
+    if sample is not None and np.iscomplexobj(sample[0]):
+        return prepare_sparse_grad_cache(gradient, True)
+    return prepare_sparse_grad_cache(gradient)
+
+
+def spinor_epc_uncached(gradient, phase, final_phase, waves, final_waves, phonons, factors):
+    """Contract one CSR block at a time without storing cell projections.
+
+    The original sparse pair kernel reads real doubles only. Even with
+    caching disabled the spinor gradient must retain its imaginary part.
+    """
+    electronic = np.zeros((len(waves), len(final_waves), len(factors)), complex)
+    left = final_waves.conj()
+    for (i, j, atom, axis), data in gradient.items():
+        block = csr_matrix(data, shape=(waves.shape[1], waves.shape[1]))
+        pair = left @ (block @ waves.T)
+        electronic[:, :, 3 * atom + axis] += final_phase[i].conj() * phase[j] * pair.T
+    modes = (phonons * factors[:, :, None]).reshape(len(factors), -1)
+    return electronic @ modes.T
+
+
+def _mode_factors(freq, mass):
+    scale = np.zeros((len(freq), len(mass)))
+    np.divide(1., np.sqrt(2. * np.abs(freq[:, None]) * mass[None, :]),
+              out=scale, where=freq[:, None] != 0)
+    return scale
 
 
 class SparseProjector:
@@ -11,7 +43,7 @@ class SparseProjector:
 
     Source ids must refer to the same waves and Bloch phases across calls. Use
     global ids before batch filtering, never positions within a filtered batch.
-    The original native call is retained when the projection cannot fit.
+    Use single_args for real-only kernels that need complex spinor amplitudes.
     """
 
     def __init__(self, calculator, grad_mat, cache=None, *, spins=1, complex_data=False):
@@ -33,6 +65,14 @@ class SparseProjector:
         for projector in pair:
             projector.spin_states = [p.states for p in pair]
         return pair
+
+    def single_args(self, ik, phase_k, phase_kpq, wave_k, wave_kpq, freq, phvec_wap, **masks):
+        """One k,q pair for kernels whose unprojected CSR reader is real-only."""
+        projected = self.args(ik, phase_k, phase_kpq, wave_k, wave_kpq, freq, phvec_wap, **masks)
+        if projected or not self.complex_data:
+            return projected
+        return (spinor_epc_uncached(self.gradient, phase_k, phase_kpq, wave_k, wave_kpq,
+                                    phvec_wap, _mode_factors(freq, self.mass)),)
 
     def args(self, ik, phase_k, phase_kpq, wave_k, wave_kpq, freq, phvec_wap,
              *, initial=None, final=None, matches=None):
@@ -63,7 +103,7 @@ class SparseProjector:
             self.stats.budget_fallbacks += 1
             return ()
         if self.cache is None:
-            self.cache = prepare_sparse_grad_cache(self.gradient, self.complex_data)
+            self.cache = projection_cache(self.gradient)
 
         active = np.ones((nk, nb), bool) if initial is None else np.asarray(initial).reshape(nk, nb)
         targets = np.ones((nk, nm), bool) if final is None else np.asarray(final).reshape(nk, nm)
@@ -78,9 +118,7 @@ class SparseProjector:
                 targets = paired.any(axis=1)
                 active = paired.any(axis=2)
 
-        scale = np.zeros((ns, len(self.mass)))
-        np.divide(1., np.sqrt(2. * np.abs(freq[:, None]) * self.mass[None, :]),
-                  out=scale, where=freq[:, None] != 0)
+        scale = _mode_factors(freq, self.mass)
         modes = (phvec_wap * scale[:, :, None]).reshape(ns, -1)
         out = np.zeros((nk, nb, nm, ns), dtype=np.complex128)
         for index in np.flatnonzero(active.any(axis=1) & targets.any(axis=1)):

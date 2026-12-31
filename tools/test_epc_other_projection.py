@@ -130,6 +130,28 @@ class ProjectionTest(unittest.TestCase):
                 else:
                     np.testing.assert_array_equal(actual[2][key], expected[2][key])
 
+    def test_spinor_transport_spectra_against_dense(self):
+        from qtrans.calculator.epc import _EPCMixin
+
+        c = Model('resistivity')
+        c.spinor_mode, c.soc_switch = 'nc', True
+        c.cell_cut_list, c.quadrupole_correction = [0, 1], False
+        c._epc_cal_element = _EPCMixin._epc_cal_element.__get__(c)
+        sparse = {key: (data + 1j * data[::-1], idx, ptr)
+                  for key, (data, idx, ptr) in c.grad_mat.items()}
+        dense = np.zeros((2, 2, 3, 3, 1, 3), complex)
+        for (i, j, atom, axis), data in sparse.items():
+            dense[i, j, :, :, atom, axis] = csr_matrix(data, shape=(3, 3)).toarray()
+        c.grad_mat, c.epc_cache_mem = dense, 0
+        args = c.points, c.points, 1.5
+        reference = c.transport_eliashberg_function_cal_epc_iso_dense(*args)
+        c.grad_mat = sparse
+        for c.epc_cache_mem in (0, 1):
+            actual = c.transport_eliashberg_function_cal_epc_iso_sparse(*args)
+            for i in (1, 2):
+                self.assertGreater(abs(reference[i]).max(), 0.)
+                np.testing.assert_allclose(actual[i], reference[i], rtol=1.e-12, atol=1.e-12)
+
     def test_transport_spectra(self):
         for collinear in (False, True):
             c = Model('resistivity', collinear)

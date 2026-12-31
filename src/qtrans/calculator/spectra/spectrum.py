@@ -39,8 +39,8 @@ def spectrum_function_cal(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_meta
 def _phonon_sparse_g(calculator, projection, ik, phase_k, phase_kpq, wave_k,
                       wave_kpq, freq, modes, active, matches, correction):
     """Absolute g for matched transitions, with coherent long-range addition."""
-    args = projection.args(ik, phase_k, phase_kpq, wave_k, wave_kpq, freq,
-                           modes, initial=active, matches=matches)
+    args = projection.single_args(ik, phase_k, phase_kpq, wave_k, wave_kpq, freq,
+                                  modes, initial=active, matches=matches)
     if args:
         amplitude = args[0]
         if correction is not None:
@@ -68,9 +68,10 @@ def _phonon_sparse_g(calculator, projection, ik, phase_k, phase_kpq, wave_k,
 
 def _spectrum_function_phonon(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_metal:bool=False):
     sparse = QTc_obj.read_sparse_grad_mat
-    if sparse and QTc_obj.spinor_mode != 'none':
-        raise NotImplementedError("Sparse phonon self-energy requires scalar wavefunctions.")
-    projection = SparseProjector(QTc_obj, QTc_obj.grad_mat) if sparse else DenseProjector(QTc_obj)
+    if sparse and QTc_obj.spinor_mode == 'collinear':
+        raise NotImplementedError("Sparse phonon self-energy does not support collinear channels.")
+    projection = (SparseProjector(QTc_obj, QTc_obj.grad_mat, complex_data=QTc_obj.spinor_mode == 'nc')
+                  if sparse else DenseProjector(QTc_obj))
     efocus_threshold, k_grid_all, eigen, eigen_vecs, q_grid_local, _, freq_grid, phon_vecs, apply_correction_for_qs = \
         QTc_obj._transport_prepare(k_grid, q_grid, QTc_obj.bands_indices, band_edge_energy=QTc_obj.efermi, is_metal=is_metal)
     omega_list = np.arange(QTc_obj.SE_erange[0], QTc_obj.SE_erange[1]+QTc_obj.SE_erange[2]/10.0, QTc_obj.SE_erange[2])
@@ -391,10 +392,10 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
             (eigen.T >= efocus_threshold[0]) & (eigen.T <= efocus_threshold[1]))
         # The initial k table stays in the same order for every local q.
         # Reuse its CSR cache for both the batch kernel and scalar LRC calls.
-        if QTc_obj.spinor_mode == 'none':
-            projector = SparseProjector(QTc_obj, QTc_obj.grad_mat,
-                                        cache=getattr(QTc_obj, '_sparse_grad_cache', None))
-            initial_ids = np.arange(nks)
+        projector = SparseProjector(QTc_obj, QTc_obj.grad_mat,
+                                    cache=getattr(QTc_obj, '_sparse_grad_cache', None),
+                                    complex_data=QTc_obj.spinor_mode == 'nc')
+        initial_ids = np.arange(nks)
         if mode_resolved:
             if getattr(QTc_obj, '_sparse_grad_cache', None) is None:
                 raise RuntimeError('The sparse EPC batch cache is unavailable.')
@@ -429,10 +430,9 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
             phase_kpq_all = np.ascontiguousarray((phase_k_all * phase_q[:, None]).T)
             phvec_wap = np.ascontiguousarray(phvec_wap)
 
-            if QTc_obj.spinor_mode != 'none':
-                # SOC/non-collinear sparse calculations retain the pre-existing
-                # scalar helper. Both helpers receive energies relative to EF. The cache is
-                # restricted to the non-SOC/non-collinear path.
+            # Spinors and long-range terms use one complex amplitude per
+            # band pair and mode. The native batch CSR reader is real-only.
+            if QTc_obj.spinor_mode == 'nc' or apply_correction_for_this_q:
                 for ik, k in enumerate(k_grid):
                     enk_inside_table = enk_inside_all[ik]
                     match_table_k = match_table_all[ik]
@@ -450,36 +450,7 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
                             k, wave_k, wave_kpq, return_tmp1=False)
                     self_energy_single = np.zeros(
                         (nbands, nbranches, nomegas), dtype=complex, order='C')
-                    electron_self_energy_cal_EPC_helper_sparse(
-                        np.ascontiguousarray(freq), atomic_mass, phvec_wap,
-                        np.ascontiguousarray(phase_k_all[:, ik]),
-                        np.ascontiguousarray(phase_kpq_all[ik]), QTc_obj.grad_mat,
-                        np.ascontiguousarray(wave_k), np.ascontiguousarray(wave_kpq),
-                        np.ascontiguousarray(enk_inside_table),
-                        np.ascontiguousarray(match_table), np.ascontiguousarray(eig_kpq),
-                        np.ascontiguousarray(bose_qvs), np.ascontiguousarray(fermi_kpqs[ik]),
-                        np.ascontiguousarray(epc_corr), self_energy_single,
-                        np.ascontiguousarray(omega_list), weights_q_local[iq], QTc_obj.smeark)
-                    self_energies_local[ik] += np.sum(self_energy_single, axis=1)
-            elif apply_correction_for_this_q:
-                # Long-range correction still needs the scalar path because each
-                # k point receives a distinct correction matrix.
-                for ik, k in enumerate(k_grid):
-                    enk_inside_table = enk_inside_all[ik]
-                    match_table_k = match_table_all[ik]
-                    if not enk_inside_table.any() or not match_table_k.any():
-                        continue
-                    eig_k = eigen[:, ik]
-                    wave_k = eigen_vecs[ik]
-                    eig_kpq = eig_kpqs_shifted[ik]
-                    wave_kpq = wave_kpqs[ik]
-                    match_table = np.repeat(match_table_k[None, :, :], nbands, axis=0)
-                    epc_corr = QTc_obj._get_LR_correction_kq(
-                        q, freq, phvec_wap, match_table, enk_inside_table,
-                        k, wave_k, wave_kpq, return_tmp1=False)
-                    self_energy_single = np.zeros(
-                        (nbands, nbranches, nomegas), dtype=complex, order='C')
-                    projected = projector.args(
+                    projected = projector.single_args(
                         ik, phase_k_all[:, ik], phase_kpq_all[ik], wave_k, wave_kpq,
                         freq, phvec_wap, initial=enk_inside_table, matches=match_table)
                     electron_self_energy_cal_EPC_helper_sparse(

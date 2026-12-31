@@ -1,7 +1,7 @@
 """Mechanically extracted QTrans methods."""
 
 from mpi4py import MPI
-from qtrans.calculator.electrons import band_states, point_states
+from qtrans.calculator.electrons import band_states, final_states, point_states
 from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
@@ -284,7 +284,7 @@ class _ScatteringMixin:
         # Pre-allocate output arrays for C helper (reused each (k,q) iteration)
         scatt_rate_k = np.zeros((nbands,), dtype=float, order='C')
         scatt_rate_k_resolved = np.zeros((nbands, nbranches), dtype=float, order='C') if mode_resolved else None
-        # The SOC kernel reads complex gradients, outside the real CSR projector.
+        # The SOC kernel can also read complex gradients without a projection.
         projector = SparseProjector(self, self.grad_mat, complex_data=self.spinor_mode == 'nc')
 
         ik_all = -1
@@ -488,9 +488,10 @@ class _ScatteringMixin:
                     kpq_list = k + q_grid_local # (nqs_local, 3)
                     BZ_index_list = self._get_kpq_BZ_index(kpq_list) # index in FBZ
                     IBZ_index_list = self.ir_indices[BZ_index_list] # index in IBZ
-                for iq, q in enumerate(q_grid_local):
+                states = final_states(self, k, q_grid_local, band_indice)
+                for iq, (eig_kpq, wave_kpq) in enumerate(states):
+                    q = q_grid_local[iq]
                     kpq = k + q
-                    eig_kpq, wave_kpq = point_states(self, kpq, band_indice)
                     if is_ibte:
                         ikpq_ibz = IBZ_index_list[iq] # index in IBZ
                         ikpq_fbz = BZ_index_list[iq] # index in FBZ
@@ -903,9 +904,10 @@ class _ScatteringMixin:
                     kpq_list = k + q_grid_local # (nqs_local, 3)
                     BZ_index_list = self._get_kpq_BZ_index(kpq_list) # index in FBZ
                     IBZ_index_list = self.ir_indices[BZ_index_list] # index in IBZ
-                for iq, q in enumerate(q_grid_local):
+                states = final_states(self, k, q_grid_local, band_indice)
+                for iq, (eig_kpq, wave_kpq) in enumerate(states):
+                    q = q_grid_local[iq]
                     kpq = k + q
-                    eig_kpq, wave_kpq = point_states(self, kpq, band_indice)
                     if is_ibte:
                         ikpq_ibz = IBZ_index_list[iq] # index in IBZ
                         ikpq_fbz = BZ_index_list[iq] # index in FBZ

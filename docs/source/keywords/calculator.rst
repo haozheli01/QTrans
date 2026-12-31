@@ -293,22 +293,31 @@ advanced block
    :block: advanced
 
     Controls electronic energies and wavefunctions across calculator modes.
-    With **auto**, nonmagnetic calculations without SOC use small batches
-    of k points and share Fourier phases between the Hamiltonian and overlap.
+    With **auto**, the solver shares Fourier phases between the Hamiltonian
+    and overlap for small batches of k points. Collinear calculations share
+    the overlap between the two spin channels and solve each channel
+    independently. Noncollinear and SOC calculations keep the full complex
+    spinor Hamiltonian, including its spin-mixing terms. The orbital overlap
+    is repeated on the two diagonal spin blocks at each k point.
     Large sparse real-space matrices may be stored in CSR form. Only exact
     zeros are omitted. The solver retains the full orbital basis even when
     a calculation requests only a few bands.
 
-    The solver uses a generalized Hermitian eigensolver for symmetric
-    real-space data and preserves the original transformation for asymmetric
+    The solver uses a generalized Hermitian eigensolver for Hermitian
+    k-space matrices and preserves the original transformation for asymmetric
     inputs. Energy-only requests skip eigenvector output. For wavefunctions,
     a gap of at most 1e-5 eV adjacent to a requested band triggers the
     original solver at that k point. This protects band-resolved quantities
-    against changes of basis within a nearly degenerate subspace.
+    against changes of basis within a nearly degenerate subspace. For
+    collinear spins the gap is checked within each requested spin channel.
+    If both of the first two k points in a spinor wavefunction request
+    trigger this safeguard, the remaining points in that request use the
+    original solver directly. Energy-only requests remain independent.
 
     Select **legacy** to reproduce the original per-point assembly and
-    full-spectrum Torch solver. Collinear and spinor calculations retain
-    this path automatically. Numerical results from different solvers can
+    full-spectrum Torch solver. This setting affects only electronic states.
+    It does not change the spin support of individual workflows or disable
+    EPC projections. Numerical results from different solvers can
     differ by roundoff or by arbitrary eigenvector phases.
 
     .. code-block:: yaml
@@ -340,7 +349,7 @@ advanced block
    :block: advanced
 
     Per-rank budget for initial electron-phonon projections. Use zero to
-    disable preprojection and use the original contraction. This budget
+    disable preprojection and evaluate the contractions directly. This budget
     is independent of :ref:`k_batch_mem <cal_k_batch_mem>`. For example,
     to increase projection reuse without changing wavefunction batches:
 
@@ -357,6 +366,12 @@ advanced block
     atoms) bytes. Fixed-k sparse paths instead check that all selected
     projections and phased initial waves fit together. Dense calculations
     use the cut cell list and include the wave and phase keys in sizing.
+
+    In spinor calculations, sparse EPC paths and grids, electron and phonon
+    self-energies, and resistivity preserve the complex gradient even when
+    the cache is disabled or too small. Older real-only contractions in
+    EPC paths, electron self-energies and resistivity could misread complex
+    gradients. Recheck affected results obtained with those routines.
 
     Both budgets apply per MPI rank. Allow additional memory for gradients,
     electronic solvers, MPI and other arrays. If a projection does not fit,
@@ -540,7 +555,8 @@ dispersion block
     or phonon path. For phonons, QTrans integrates electronic transitions
     over the k mesh at each path point and writes ``phonon.spectrum`` and
     ``self_energy/phonon-se-*.dat``. The sparse phonon self-energy path
-    supports nonmagnetic systems without SOC.
+    supports scalar and spinor wavefunctions, including SOC. Separate
+    collinear spin channels are unsupported for sparse phonon self-energy.
 
 :ref:`Back to top <cal_title_keywords>`
 

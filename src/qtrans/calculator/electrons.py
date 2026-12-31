@@ -1,6 +1,7 @@
 """Electronic states and band layouts shared across calculator workflows."""
 
-from qtrans.numerics.electronic import solve_scalar, transformed_eigh
+from qtrans.numerics.electronic import solve_electronic, transformed_eigh
+from qtrans.core.batch import get_k_batch_size
 from qtrans.data.basis import basis_def_dicts
 from qtrans.numerics.sparse import build_reciprocal_from_sparseMat
 from qtrans.numerics.sparse import build_reciprocal_from_sparseMat_collinear_split
@@ -51,6 +52,22 @@ def point_states(calculator, point, bands):
     return e[..., 0], v[..., 0, :, :]
 
 
+def final_states(calculator, k, q_grid, bands):
+    """Yield final states in q order, amortizing setup over bounded k+q batches."""
+    if not isinstance(calculator, _ElectronMixin) or getattr(calculator, 'electron_solver', 'auto') == 'legacy':
+        for q in q_grid:
+            yield point_states(calculator, k + q, bands)
+        return
+    # Leave room for the two collinear channels and the stacked output.
+    copies = 4 if calculator.spinor_mode == 'collinear' else 2
+    width = max(1, get_k_batch_size(calculator, max_batch=64 * copies) // copies)
+    for start in range(0, len(q_grid), width):
+        points = k + q_grid[start:start + width]
+        energies, waves = band_states(calculator, points, bands)
+        for i in range(len(points)):
+            yield energies[..., i], waves[..., i, :, :]
+
+
 class _ElectronMixin:
     def _elec_cal_torch(self, k_grid, *, bands=None, values_only=False):
         """Preserve the original full-band API and flattened spin ordering."""
@@ -70,8 +87,7 @@ class _ElectronMixin:
             raise ValueError('Electronic k points must be finite.')
         if (len(points) and len(bands) and
                 (getattr(self, 'electron_solver', 'auto') == 'legacy'
-                 or self.spinor_mode != 'none'
-                 or self.graph_data.H_cell.dtype != np.float64
+                 or self.graph_data.H_cell.dtype not in (np.float64, np.complex128)
                  or self.graph_data.S_cell.dtype != np.float64)):
             e, v = self._elec_cal_legacy(points)
             if full:
@@ -81,7 +97,7 @@ class _ElectronMixin:
         waves = None if values_only else np.empty(
             (len(points), len(bands), self.norbs), dtype=np.complex128)
         if len(points) and len(bands):
-            solve_scalar(self, points, bands, values_only, energies, waves)
+            solve_electronic(self, points, bands, values_only, energies, waves)
         return energies, waves
 
     def _elec_cal_legacy(self, k_grid):

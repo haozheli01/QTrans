@@ -1,13 +1,13 @@
 """Mechanically extracted QTrans methods."""
 
-from qtrans.calculator.electrons import point_states
+from qtrans.calculator.electrons import final_states, point_states
 from qtrans.extensions.native import has_epc_projection
 from qtrans.core.timing import timed
 from qtrans.core.epc_cache import cache_mib, cache_stats
-from qtrans.calculator.epc_projection import DenseProjector
+from qtrans.calculator.epc_projection import DenseProjector, projection_cache, spinor_epc_uncached
 from qtrans.core.constants import QTcts
 from qtrans.extensions import (
-    epc_elements_cal_helper_sparse, epc_project_initial_sparse, prepare_sparse_grad_cache,
+    epc_elements_cal_helper_sparse, epc_project_initial_sparse,
 )
 import numpy as np
 
@@ -51,13 +51,12 @@ class _EPCMixin:
         collinear = self.spinor_mode == 'collinear'
         spins = 2 if collinear else 1
         caches = (None,) * spins
-        # SparseGradCache accepts real gradients only. Leave complex spinors on their existing path.
-        if is_sparse and self.spinor_mode != 'nc' and has_epc_projection():
+        if is_sparse and has_epc_projection():
             # Budget the phased initial waves and all spin projections per MPI rank.
-            # Keep the original pair kernel for unusually large band/cell selections.
+            # Use uncached contractions for large band or cell selections.
             if nbands_ini <= self._epc_path_capacity(spins):
                 gradients = self.grad_mat if collinear else (self.grad_mat,)
-                caches = tuple(prepare_sparse_grad_cache(g) for g in gradients)
+                caches = tuple(projection_cache(g) for g in gradients)
         return freq, vectors, caches
 
     def _project_epc_initial(self, cache, phase, waves):
@@ -120,7 +119,7 @@ class _EPCMixin:
         if is_sparse:
             stats = cache_stats(self)
             if caches[0] is None:
-                if self.spinor_mode == 'nc' or not has_epc_projection():
+                if not has_epc_projection():
                     stats.unsupported_fallbacks += 1
                 else:
                     stats.budget_fallbacks += 1
@@ -130,14 +129,14 @@ class _EPCMixin:
                 size = 16 * len(phase_k) * self.norbs * nbranches
                 stats.path_builds += count
                 stats.observe(count, size, self._epc_path_capacity(len(caches)) * len(caches))
+        states = final_states(self, k_fix, q_path, bands_indices_fin)
         if self.spinor_mode == 'collinear':
             projected = [self._project_epc_initial(cache, phase_k, wave)
                          for cache, wave in zip(caches, wave_k)]
             epc_all = np.zeros((2, nqs, nbands_ini, nbands_fin, nbranches))
-            for iq, q in enumerate(q_path):
+            for iq, (eig_kpq, wave_kpq) in enumerate(states):
+                q = q_path[iq]
                 apply_correction_for_this_q = apply_correction_for_qs[iq]
-                kpq = k_fix + q
-                eig_kpq, wave_kpq = point_states(self, kpq, bands_indices_fin)
                 freq = np.abs(freq_grid[iq])
                 eigen_vec_phon = phon_vecs[iq]
                 for ispin in range(2):
@@ -147,10 +146,9 @@ class _EPCMixin:
         else:
             projected = self._project_epc_initial(caches[0], phase_k, wave_k)
             epc_all = np.zeros((nqs, nbands_ini, nbands_fin, nbranches))
-            for iq, q in enumerate(q_path):
+            for iq, (eig_kpq, wave_kpq) in enumerate(states):
+                q = q_path[iq]
                 apply_correction_for_this_q = apply_correction_for_qs[iq]
-                kpq = k_fix + q
-                eig_kpq, wave_kpq = point_states(self, kpq, bands_indices_fin)
                 freq = np.abs(freq_grid[iq])
                 eigen_vec_phon = phon_vecs[iq] # shape (nbranches, natoms, 3)
                 epc_all[iq] = self._epc_norm_cal_kq(k_fix, q, eig_k, wave_k, eig_kpq, wave_kpq, freq, eigen_vec_phon,
@@ -216,9 +214,12 @@ class _EPCMixin:
                 cache_stats(self).path_uses += nbands_ini
                 amplitudes = self._project_epc_final(projected, phase_kpq, wave_kpq,
                                                      phon_vec_wap, ph_prefac)
-                if not (dipole_correction or self.quadrupole_correction):
-                    epcs_kq = np.abs(amplitudes)
-                    return self._epc_symmetrize(epcs_kq, freq) if do_symm else epcs_kq
+            elif self.spinor_mode == 'nc':
+                amplitudes = spinor_epc_uncached(grad_mat, phase_k, phase_kpq,
+                                                 wave_k, wave_kpq, phon_vec_wap, ph_prefac)
+            if amplitudes is not None and not (dipole_correction or self.quadrupole_correction):
+                epcs_kq = np.abs(amplitudes)
+                return self._epc_symmetrize(epcs_kq, freq) if do_symm else epcs_kq
             phon_vec_wap = np.ascontiguousarray(phon_vec_wap)
             phase_k = np.ascontiguousarray(phase_k)
             phase_kpq = np.ascontiguousarray(phase_kpq)
