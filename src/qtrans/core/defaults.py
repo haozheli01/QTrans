@@ -7,8 +7,9 @@ from typing import Dict
 calculator_default_parameters:Dict[str, Dict[str, Any]] = {
     'advanced': {
         'read_sparse_grad_mat': True,
-        # MiB budget for sparse mobility k-point wavefunction batches.
+        # Independent MiB budgets per MPI rank.
         'k_batch_mem': 256,
+        'epc_cache_mem': 256,
         'q_split_mode': 'hash-cyclic',
         'soc_switch': False,
         'magnetic_type': 'none',

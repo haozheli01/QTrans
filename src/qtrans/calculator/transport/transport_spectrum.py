@@ -1,6 +1,7 @@
 """Ordinary and transport-weighted EPC spectral functions."""
 
 from mpi4py import MPI
+from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
@@ -32,6 +33,7 @@ class _TransportSpectrumMixin:
                 (nomegas,) and ``a2f`` has shape (nomegas, 3, 3).
         """
 
+        projection = DenseProjector(self)
         nks = len(k_grid)
         nqs = len(q_grid)
         nbranches = int(3) * self.natoms
@@ -132,6 +134,8 @@ class _TransportSpectrumMixin:
                                 continue
                             wave_coe1 = wave_k[ibnd] # shape: (norbs,)
                             wave_coe2 = wave_kpq[jbnd] # shape: (norbs,)
+                            electronic = projection.pair(
+                                self.grad_mat, phase_k, phase_kpq, wave_coe1, wave_coe2)
                             tmp1 = np.einsum('m,n -> mn', np.conj(wave_coe2), wave_coe1)
                             # velocity_factor: shape (3, 3)
                             velocity_factor = np.outer(vnk[ibnd], vnk[ibnd] - vmkq[jbnd])
@@ -140,7 +144,7 @@ class _TransportSpectrumMixin:
                                     continue
                                 epc = self._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
                                                             tmp1, self.grad_mat, phase_k, phase_kpq,
-                                                            dipole_correction=False)
+                                                            dipole_correction=False, electronic=electronic)
                                 g2_tmp = np.abs(epc) * np.abs(epc)
                                 delta_nk = w0gauss((eig_k[ibnd] - self.efermi) * self.inv_smeark) * self.inv_smeark
                                 delta_mkq = w0gauss((eig_kpq[jbnd] - self.efermi) * self.inv_smeark) * self.inv_smeark
@@ -178,6 +182,7 @@ class _TransportSpectrumMixin:
                 (nomegas,) and ``a2f`` has shape (nomegas, 3, 3).
         """
 
+        projection = DenseProjector(self)
         nks = len(k_grid)
         nqs = len(q_grid)
         nmodes = int(3) * self.natoms
@@ -278,6 +283,8 @@ class _TransportSpectrumMixin:
                                 continue
                             wave_coe1 = wave_k[ibnd] # shape: (norbs,)
                             wave_coe2 = wave_kpq[jbnd] # shape: (norbs,)
+                            electronic = projection.pair(
+                                self.grad_mat, phase_k, phase_kpq, wave_coe1, wave_coe2)
                             tmp1 = np.einsum('m,n -> mn', np.conj(wave_coe2), wave_coe1)
                             # velocity_factor: shape (3, 3)
                             velocity_factor = np.eye(3) - np.outer(vnk[ibnd], vmkq[jbnd])/np.outer(vnk[ibnd], vnk[ibnd])
@@ -287,7 +294,7 @@ class _TransportSpectrumMixin:
                                     continue
                                 epc = self._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
                                                             tmp1, self.grad_mat, phase_k, phase_kpq,
-                                                            dipole_correction=False)
+                                                            dipole_correction=False, electronic=electronic)
                                 g2_tmp = np.abs(epc) * np.abs(epc)
                                 delta_nk = w0gauss((eig_k[ibnd] - self.efermi) * self.inv_smeark) * self.inv_smeark
                                 delta_mkq = w0gauss((eig_kpq[jbnd] - self.efermi) * self.inv_smeark) * self.inv_smeark
@@ -325,6 +332,7 @@ class _TransportSpectrumMixin:
         """
         # ref: PHYSICAL REVIEW B 92, 075405 (2015) & Computer Physics Communications 209 (2016) 116–133
 
+        projection = DenseProjector(self)
         nks = len(k_grid)
         nqs = len(q_grid)
         nbranches = int(3) * self.natoms
@@ -399,6 +407,8 @@ class _TransportSpectrumMixin:
                                 continue
                             wave_coe1 = wave_k[ibnd] # shape: (norbs,)
                             wave_coe2 = wave_kpq[jbnd] # shape: (norbs,)
+                            electronic = projection.pair(
+                                self.grad_mat, phase_k, phase_kpq, wave_coe1, wave_coe2)
                             tmp1 = np.einsum('m,n -> mn', np.conj(wave_coe2), wave_coe1)
                             # MRTA
                             if np.linalg.norm(vnk[ibnd])**2 > QTcts.TENPM4: # sanity check
@@ -414,7 +424,7 @@ class _TransportSpectrumMixin:
                                     continue
                                 epc = self._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
                                                             tmp1, self.grad_mat, phase_k, phase_kpq,
-                                                            dipole_correction=False)
+                                                            dipole_correction=False, electronic=electronic)
                                 g2_tmp = np.abs(epc) * np.abs(epc)
                                 delta_nk = w0gauss((eig_k[ibnd] - self.efermi) * self.inv_smeark) * self.inv_smeark
                                 delta_mkq = w0gauss((eig_kpq[jbnd] - self.efermi) * self.inv_smeark) * self.inv_smeark
@@ -512,6 +522,7 @@ class _TransportSpectrumMixin:
             logger = time_logger(self.rank_size, 'transport_eliashberg_function_cal_epc_iso_sparse')
 
         # calculate electron-phonon coupling strength
+        projector = SparseProjector(self, self.grad_mat)
         ik_all = -1
         for send_rank in range(self.rank_size):
             eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
@@ -543,12 +554,16 @@ class _TransportSpectrumMixin:
                     phvec_wap = phvec_waps_all[iq] # shape (nbranches, natoms, 3)
                     # cal epc
                     phase_kpq = phase_k * phase_q_all[:, iq] # shape: (ncells,)
+                    projected = projector.args(ik_all, phase_k, phase_kpq, wave_k, wave_kpq,
+                                               freq, phvec_wap, initial=enk_match_table,
+                                               final=emkq_match_table)
                     transport_eliashberg_function_cal_EPC_iso_helper_sparse(
                         np.ascontiguousarray(freq), atomic_mass, phvec_wap,
                         np.ascontiguousarray(phase_k), np.ascontiguousarray(phase_kpq), self.grad_mat, np.ascontiguousarray(wave_k),
                         np.ascontiguousarray(wave_kpq), np.ascontiguousarray(enk_match_table), np.ascontiguousarray(emkq_match_table), np.ascontiguousarray(eig_k),
                         np.ascontiguousarray(eig_kpq), np.ascontiguousarray(vnk), np.ascontiguousarray(vmkq), epc_strengths_q, epc_strengths_tr_q,
-                        self.phonon_frequency_cutoff, self.inv_smeark, self.efermi)
+                        self.phonon_frequency_cutoff, self.inv_smeark, self.efermi, *projected)
+                    del projected
                     epc_strengths[iq] = epc_strengths[iq] + epc_strengths_q
                     epc_strengths_tr[iq] = epc_strengths_tr[iq] + epc_strengths_tr_q
             if self.rank==0:
@@ -592,6 +607,7 @@ class _TransportSpectrumMixin:
         """
         # ref: PHYSICAL REVIEW B 92, 075405 (2015) & Computer Physics Communications 209 (2016) 116–133
 
+        projection = DenseProjector(self)
         nks = len(k_grid)
         nqs = len(q_grid)
         nbranches = int(3) * self.natoms
@@ -662,6 +678,8 @@ class _TransportSpectrumMixin:
                             for jbnd in (np.where(emkq_match_table[ispin])[0]):
                                 wave_coe1 = wave_k[ispin,ibnd] # shape: (norbs,)
                                 wave_coe2 = wave_kpq[ispin,jbnd] # shape: (norbs,)
+                                electronic = projection.pair(
+                                    self.grad_mat[ispin], phase_k, phase_kpq, wave_coe1, wave_coe2)
                                 tmp1 = np.einsum('m,n -> mn', np.conj(wave_coe2), wave_coe1)
                                 # MRTA
                                 if np.linalg.norm(vnk[ispin,ibnd])**2 > QTcts.TENPM4: # sanity check
@@ -675,7 +693,7 @@ class _TransportSpectrumMixin:
                                         continue
                                     epc = self._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
                                                             tmp1, self.grad_mat[ispin], phase_k, phase_kpq,
-                                                            dipole_correction=False)
+                                                            dipole_correction=False, electronic=electronic)
                                     g2_tmp = np.abs(epc) * np.abs(epc)
                                     delta_nk = w0gauss((eig_k[ispin,ibnd] - self.efermi) * self.inv_smeark) * self.inv_smeark
                                     delta_mkq = w0gauss((eig_kpq[ispin,jbnd] - self.efermi) * self.inv_smeark) * self.inv_smeark
@@ -767,6 +785,7 @@ class _TransportSpectrumMixin:
             logger = time_logger(self.rank_size, 'transport_eliashberg_function_cal_epc_iso_collinear')
 
         # calculate electron-phonon coupling strength
+        projectors = SparseProjector.for_spins(self)
         ik_all = -1
         for send_rank in range(self.rank_size):
             eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
@@ -790,16 +809,23 @@ class _TransportSpectrumMixin:
                         continue
                     phase_kpq = phase_k * phase_q_all[:, iq] # shape: (ncells,)
                     for ispin in range(2):
+                        if not enk_match_table[ispin].any() or not emkq_match_table[ispin].any():
+                            continue
                         vmkq = self._vel_nk_cal_from_HS(eig_kpq[ispin].reshape(nbands,1), wave_kpq[ispin].reshape(1,nbands,self.norbs), kpq, collinear_part_index = ispin) # (1, nbands, 3)
                         vmkq = vmkq[0]
                         epc_strengths_q = np.zeros((nmodes,), dtype=float, order='C')
                         epc_strengths_tr_q = np.zeros((nmodes,), dtype=float, order='C')
+                        projected = projectors[ispin].args(
+                            ik_all, phase_k, phase_kpq, wave_k[ispin], wave_kpq[ispin],
+                            freq, phvec_wap, initial=enk_match_table[ispin],
+                            final=emkq_match_table[ispin])
                         transport_eliashberg_function_cal_EPC_iso_helper_sparse(
                             np.ascontiguousarray(freq), atomic_mass, phvec_wap,
                             np.ascontiguousarray(phase_k), np.ascontiguousarray(phase_kpq), self.grad_mat[ispin], np.ascontiguousarray(wave_k[ispin]),
                             np.ascontiguousarray(wave_kpq[ispin]), np.ascontiguousarray(enk_match_table[ispin]), np.ascontiguousarray(emkq_match_table[ispin]), np.ascontiguousarray(eig_k[ispin]),
                             np.ascontiguousarray(eig_kpq[ispin]), np.ascontiguousarray(vnk[ispin]), np.ascontiguousarray(vmkq), epc_strengths_q, epc_strengths_tr_q,
-                            self.phonon_frequency_cutoff, self.inv_smeark, self.efermi)
+                            self.phonon_frequency_cutoff, self.inv_smeark, self.efermi, *projected)
+                        del projected
                         epc_strengths[ispin, iq] += epc_strengths_q
                         epc_strengths_tr[ispin, iq] += epc_strengths_tr_q
             if self.rank==0:

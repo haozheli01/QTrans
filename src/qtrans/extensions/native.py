@@ -32,7 +32,15 @@ def _call(name, *args):
     return function(*args)
 
 
+def has_epc_projection():
+    return getattr(_native, "HAS_PROJECTED_AMPLITUDES", False)
+
+
 def _call_eliashberg(name, args, gauss_type):
+    # The projected amplitude follows the optional integer smearing type in C.
+    if (len(args) == 18 and getattr(args[-1], "ndim", 0) in (3, 4)
+            and name != "eliashberg_spectrum_cal_EPC_helper_sparse_soc"):
+        return _call(name, *args[:-1], gauss_type, args[-1])
     # Keep the original argument count for Gaussian-only native installations.
     if gauss_type == 0:
         return _call(name, *args)
@@ -60,6 +68,10 @@ def eliashberg_spectrum_cal_EPC_helper_sparse_soc(*args, gauss_type=0):
 
 def epc_elements_cal_helper_sparse(*args):
     return _call("epc_elements_cal_helper_sparse", *args)
+
+
+def epc_project_initial_sparse(*args):
+    return _call("epc_project_initial_sparse", *args)
 
 
 def scattering_rate_cal_EPC_helper_sparse_soc(*args):

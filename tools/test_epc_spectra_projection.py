@@ -1,0 +1,136 @@
+"""Check the projected sparse spectrum kernels against the original native calls."""
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+from mpi4py import MPI
+
+from qtrans.calculator.epc_projection import SparseProjector
+from qtrans.calculator.spectra import spectrum
+from qtrans.calculator.superconductivity import pairing_spectrum as pairing
+from qtrans.extensions import prepare_sparse_grad_cache
+
+
+class Model:
+    rank, rank_size, comm = 0, 1, None
+    spinor_mode, soc_switch = 'none', False
+    k_batch_mem, read_sparse_grad_mat = 8, True
+    apply_correction = quadrupole_correction = False
+    natoms, norbs = 1, 2
+    graph_data = SimpleNamespace(pos=np.array([[.15, .2, .1]]))
+    nbr_shift_of_cell_sc = np.array([[0., 0., 0.], [1., -.25, 0.]])
+    atomic_mass = np.array([1.7])
+    bands_indices = np.arange(2)
+    phonon_frequency_cutoff = .01
+    inv_smeark, smeark, efermi, temperature, e_thr = 25., .04, .01, .02, .07
+    SE_erange = (-.08, .08, .02)
+    outdir = '.'
+    weight_k = np.array([.2, .3, .5])
+    weight_q = np.array([.3, .7])
+    k = np.array([[.04, .2, .1], [.35, .1, .1], [-.11, -.2, .1]])
+    q = np.array([[.2, .05, .0], [-.15, .3, .1]])
+    freq = np.array([[.004, .01, .04], [.02, .03, .05]])
+
+    def __init__(self):
+        rng = np.random.default_rng(120)
+        self.grad_mat = {key: (rng.normal(size=3), np.array([0, 1, 0], np.int32),
+                               np.array([0, 2, 3], np.int32)) for key in
+                         [(0, 1, 0, 0), (0, 0, 0, 0), (1, 0, 0, 1), (0, 1, 0, 2)]}
+        self.vec = rng.normal(size=(2, 3, 1, 3)) + 1j*rng.normal(size=(2, 3, 1, 3))
+        self.eigen, self.waves = self._elec_cal_torch(self.k)
+
+    def _elec_cal_torch(self, k):
+        x = k.reshape(-1, 3)[:, 0]
+        waves = np.array([[1.+.7j, .5j], [.6j, 1.-.3j]]) + x[:, None, None]
+        return np.array([.3*x, .35*x+.055]), waves
+
+    def _get_LR_correction_kq(self, q, freq, phonons, match, *args, **kwargs):
+        return match * (.2+.1j)
+
+    def _self_energy_symmetrize(self, eigen, values):
+        return values
+
+    def _transport_prepare(self, *args):
+        return [self.k], self.eigen, self.waves, self.q, self.weight_q, self.freq, self.vec
+
+    def _get_nbranches(self):
+        return 3
+
+    def _print_mesh_mpi_check(self, *args):
+        pass
+
+
+class SpectraTest(unittest.TestCase):
+    def test_pairing_filtered_batches(self):
+        c = Model()
+        cache = prepare_sparse_grad_cache(c.grad_mat)
+        projector = SparseProjector(c, c.grad_mat, cache=cache)
+        self.assertTrue(projector.enabled)
+        phases = np.exp(2j*np.pi*(c.nbr_shift_of_cell_sc @ c.k.T))
+        for c.gauss_type in (0, -1):
+            for q, freq, vec in zip(c.q, c.freq, c.vec):
+                args = c, q, freq, vec, c.k, c.eigen, c.waves, c.weight_k, phases
+                ref = pairing._sparse_epc_q_none_batched(*args, batch_size=2, grad_cache=cache)
+                with patch.object(projector, 'args', wraps=projector.args) as calls:
+                    actual = pairing._sparse_epc_q_none_batched(
+                        *args, batch_size=2, grad_cache=cache, projector=projector)
+                    self.assertTrue(calls.called)
+                self.assertTrue(np.any(ref))
+                np.testing.assert_allclose(actual, ref, rtol=1e-12, atol=1e-12)
+
+    def test_lambda_scalar(self):
+        c = Model()
+        c.comm = MPI.COMM_SELF
+        calculate = pairing._PairingSpectrumMixin._lambda_cal_epc_sparse
+        with patch.object(SparseProjector, 'args', return_value=()):
+            _, ref = calculate(c, c.k, c.q)
+        _, actual = calculate(c, c.k, c.q)
+        self.assertTrue(np.any(ref))
+        np.testing.assert_allclose(actual, ref, rtol=1e-12, atol=1e-12)
+
+    def test_collinear_caches_are_independent(self):
+        c = Model()
+        c.spinor_mode = 'collinear'
+        c.grad_mat = [c.grad_mat, {key: (2*data, idx, ptr)
+                                  for key, (data, idx, ptr) in c.grad_mat.items()}]
+        def solve(k):
+            eigen, waves = Model._elec_cal_torch(c, k)
+            return np.tile(eigen, (2, 1)), np.tile(waves, (1, 2, 1))
+
+        c._elec_cal_torch = solve
+        c._get_match_table = lambda omega, eig, freq, **kw: spectrum._get_batch_epc_match_table(
+            omega, eig[None], freq, c.phonon_frequency_cutoff, c.e_thr)[0]
+        prepared = ((-.06, .06), c.k, np.stack([c.eigen]*2), np.stack([c.waves]*2),
+                    c.q, c.weight_q, c.freq, c.vec, np.zeros(len(c.q), bool))
+        calculate = spectrum._spectrum_function_electron_epc_collinear_sparse
+        with patch.object(spectrum, '_prepare_electron_epc_self_energy_q_parallel', return_value=prepared):
+            with patch.object(SparseProjector, 'args', return_value=()):
+                ref = calculate(c, c.k, c.q, is_metal=True)[2]
+            actual = calculate(c, c.k, c.q, is_metal=True)[2]
+        self.assertTrue(np.any(ref))
+        np.testing.assert_allclose(actual, ref, rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(actual[1], 4*actual[0], rtol=1e-12, atol=1e-12)
+
+    def test_self_energy_total_and_modes(self):
+        c = Model()
+        def calculate():
+            c._sparse_grad_cache = prepare_sparse_grad_cache(c.grad_mat)
+            prepared = ((-.06, .06), c.k, c.eigen, c.waves, c.q, c.weight_q, c.freq, c.vec,
+                        np.array([c.apply_correction, False]))
+            with patch.object(spectrum, '_prepare_electron_epc_self_energy_q_parallel',
+                              return_value=prepared), patch.object(spectrum, 'mode_metadata', return_value={}):
+                result = spectrum._spectrum_function_electron_epc_sparse(c, c.k, c.q)
+            return result[2], c._electron_self_energy_modes
+
+        for c.SE_mode_resolved, c.apply_correction in ((False, False), (False, True), (True, False)):
+            with patch.object(SparseProjector, 'args', return_value=()):
+                ref, ref_modes = calculate()
+            actual, modes = calculate()
+            self.assertTrue(np.any(ref))
+            np.testing.assert_allclose(actual, ref, rtol=1e-12, atol=1e-12)
+            if c.SE_mode_resolved:
+                np.testing.assert_allclose(modes['sigma_mode_eV'], ref_modes['sigma_mode_eV'],
+                                           rtol=1e-12, atol=1e-12)
+                np.testing.assert_allclose(modes['sigma_mode_eV'].sum(axis=2), modes['sigma_total_eV'],
+                                           rtol=1e-12, atol=1e-12)

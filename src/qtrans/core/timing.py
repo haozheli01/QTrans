@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from time import perf_counter
 
+from qtrans.core.epc_cache import cache_table, summarize_cache
+
 
 _current = ContextVar("qtrans_timer", default=None)
 
@@ -113,6 +115,7 @@ class JobTimer:
         self.start = datetime.now().astimezone()
         self.origin = perf_counter()
         self.records = {}
+        self.epc_cache = None
         self.finished = False
 
     def announce(self):
@@ -142,12 +145,15 @@ class JobTimer:
         # Startup errors never enter this exchange.
         failures = []
         records = [self.records]
+        caches = [self.epc_cache] if self.epc_cache is not None else []
         if self.ranks > 1 and dispatch:
             message = None if error is None else f"{type(error).__name__}: {error}"
-            results = self.comm.gather((self.records, message), root=0)
+            # Piggyback optional counters on the existing end-of-job exchange.
+            results = self.comm.gather((self.records, message, *caches), root=0)
             if self.rank == 0:
-                records = [local for local, _ in results]
-                failures = [(rank, msg) for rank, (_, msg) in enumerate(results) if msg]
+                records = [local for local, *_ in results]
+                caches = [cache for _, _, *extra in results for cache in extra]
+                failures = [(rank, msg) for rank, (_, msg, *_) in enumerate(results) if msg]
         if self.rank != 0:
             return
         total = perf_counter() - self.origin
@@ -159,6 +165,9 @@ class JobTimer:
                       total_s=total, timings=_summarize(records, total))
         hours, remainder = divmod(round(total, 3), 3600)
         minutes, seconds = divmod(remainder, 60)
+        if caches:
+            report['epc_cache'] = summarize_cache(caches)
+            print("\n" + cache_table(report['epc_cache']), flush=True)
         print("\n" + _table(report), flush=True)
         if outdir:
             try:

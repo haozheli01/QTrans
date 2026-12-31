@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from mpi4py import MPI
+from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.extensions import dynamics_setup_helper_sparse
@@ -29,6 +30,7 @@ class _RealtimeBTEMixin:
             dist_ele_0 (np.ndarray): The initial electron distribution f_{nk}. # shape (nbands, nks)
             scat_channel (np.ndarray): Structured array with fields: ik, ikpq, iband, jband, freq, g2, de
         """
+        projection = DenseProjector(self)
         nbranches = int(3) * self.natoms
         if self.rank == 0:
             print('='*100)
@@ -90,12 +92,16 @@ class _RealtimeBTEMixin:
                     tmp1_save = np.einsum('jm,in -> jimn', np.conj(wave_kpq), wave_k)
                 for iband in (np.where(enk_inside_table)[0]):
                     for jband in (np.where(emkpq_inside_table)[0]):
+                        if not match_table[iband, jband].any():
+                            continue
+                        electronic = projection.pair(
+                            self.grad_mat, phase_k, phase_kpq, wave_k[iband], wave_kpq[jband])
                         tmp1 = tmp1_save[jband, iband]
                         for ibranch in range(nbranches):
                             if match_table[iband, jband, ibranch]:
                                 epc = self._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
                                                             tmp1, self.grad_mat, phase_k, phase_kpq,
-                                                            dipole_correction=False)
+                                                            dipole_correction=False, electronic=electronic)
                                 if apply_correction_for_this_q:
                                     epc = epc + epc_corr[iband, jband, ibranch]
                                     g2_tmp = np.abs(epc) * np.abs(epc)
@@ -146,6 +152,7 @@ class _RealtimeBTEMixin:
         dist_ele_0 = self.init_dist_ele(eigen) # (nbands, nks)
 
         # screen the contributing scattering channels
+        projector = SparseProjector(self, self.grad_mat)
         scat_data_list = []
         for ik, k in enumerate(k_grid):
             eig_k, wave_k = eigen[:, ik], eigen_vecs[ik]
@@ -178,7 +185,8 @@ class _RealtimeBTEMixin:
                 apply_correction_for_this_q = apply_correction_for_qs[iq]
                 eigen_vec_phon = phon_vecs[iq]
                 match_table = self._get_match_table(eig_k, eig_kpq, freq)
-                if not match_table.any(): # skip the meaningless iterations
+                pairs = enk_inside_table[:, None] & emkpq_inside_table[None, :]
+                if not np.any(match_table, where=pairs[:, :, None]):
                     continue
                 atomic_phase = np.exp(QTcts.JTWOPI*np.sum(self.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
                 phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
@@ -189,12 +197,16 @@ class _RealtimeBTEMixin:
                 else:
                     epc_corr = np.zeros((nbands, nbands, nbranches), dtype=complex)
                 scat_data = []
-                dynamics_setup_helper_sparse(freq.copy(), self.atomic_mass.copy(),phvec_wap.copy(), 
+                projected = projector.args(ik, phase_k, phase_kpq, wave_k, wave_kpq,
+                                           freq, phvec_wap, initial=enk_inside_table,
+                                           final=emkpq_inside_table, matches=match_table)
+                dynamics_setup_helper_sparse(freq.copy(), self.atomic_mass.copy(),phvec_wap.copy(),
                                                     phase_k.copy(),phase_kpq.copy(),self.grad_mat,
                                                     wave_k.copy(),wave_kpq.copy(),
                                                     enk_inside_table.copy(), emkpq_inside_table.copy(), match_table.copy(),
                                                     eig_k.copy(),eig_kpq.copy(),
-                                                    epc_corr.copy(), scat_data, ik, ikpq, int(is_rmp))
+                                                    epc_corr.copy(), scat_data, ik, ikpq, int(is_rmp), *projected)
+                del projected
                 scat_data_list.extend(scat_data)
         dtype = [('ik', int), ('ikpq', int), ('iband', int), ('jband', int), ('freq', float), ('g2', float), ('de', float)]
         scat_channel = np.array(scat_data_list, dtype=dtype)

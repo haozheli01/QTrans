@@ -136,6 +136,8 @@ typedef struct EPCGradMatContext {
  * EPCGradMatContext preserves the scalar helper API while allowing the batch
  * kernel to consume stable CSR pointers without touching Python dictionaries. */
 #define SPARSE_GRAD_CACHE_CAPSULE "QTrans.SparseGradCache"
+/* Complex CSR cannot be passed to legacy kernels expecting double data. */
+#define COMPLEX_GRAD_CACHE_CAPSULE "QTrans.ComplexGradCache"
 typedef struct SparseGradCache {
     Py_ssize_t n_entries;
     int norbs;
@@ -156,7 +158,7 @@ static void sparse_grad_cache_release(SparseGradCache *cache)
 static void sparse_grad_cache_capsule_destructor(PyObject *capsule)
 {
     SparseGradCache *cache = (SparseGradCache *)PyCapsule_GetPointer(
-        capsule, SPARSE_GRAD_CACHE_CAPSULE);
+        capsule, PyCapsule_GetName(capsule));
     if (cache == NULL) { PyErr_Clear(); return; }
     sparse_grad_cache_release(cache);
 }
@@ -174,7 +176,7 @@ static int sparse_cache_require_vector(PyObject *obj, int typenum,
         !PyArray_ISCARRAY_RO(array)) {
         PyErr_Format(PyExc_ValueError,
                      "%s must be a one-dimensional C-contiguous array with dtype %s",
-                     name, typenum == NPY_DOUBLE ? "float64" : "int32");
+                     name, typenum == NPY_DOUBLE ? "float64" : typenum == NPY_CDOUBLE ? "complex128" : "int32");
         return 0;
     }
     *array_out = array;
@@ -324,7 +326,8 @@ PyObject *prepare_sparse_grad_cache(PyObject *self, PyObject *args)
     import_array();
     (void)self;
     PyObject *grad_mat_obj;
-    if (!PyArg_ParseTuple(args, "O:prepare_sparse_grad_cache", &grad_mat_obj))
+    int complex_data = 0;
+    if (!PyArg_ParseTuple(args, "O|p:prepare_sparse_grad_cache", &grad_mat_obj, &complex_data))
         return NULL;
     if (!PyDict_Check(grad_mat_obj)) {
         PyErr_SetString(PyExc_TypeError, "grad_mat must be a dict");
@@ -371,7 +374,7 @@ PyObject *prepare_sparse_grad_cache(PyObject *self, PyObject *args)
             sparse_grad_cache_release(cache); return NULL;
         }
         PyArrayObject *data_obj, *indices_obj, *indptr_obj;
-        if (!sparse_cache_require_vector(PyTuple_GET_ITEM(value_obj, 0), NPY_DOUBLE,
+        if (!sparse_cache_require_vector(PyTuple_GET_ITEM(value_obj, 0), complex_data ? NPY_CDOUBLE : NPY_DOUBLE,
                                          "grad_mat data", &data_obj) ||
             !sparse_cache_require_vector(PyTuple_GET_ITEM(value_obj, 1), NPY_INT32,
                                          "grad_mat indices", &indices_obj) ||
@@ -412,7 +415,7 @@ PyObject *prepare_sparse_grad_cache(PyObject *self, PyObject *args)
         cache->indptr[entry] = indptr; ++entry;
     }
     Py_INCREF(grad_mat_obj); cache->owner = grad_mat_obj;
-    PyObject *capsule = PyCapsule_New(cache, SPARSE_GRAD_CACHE_CAPSULE,
+    PyObject *capsule = PyCapsule_New(cache, complex_data ? COMPLEX_GRAD_CACHE_CAPSULE : SPARSE_GRAD_CACHE_CAPSULE,
                                       sparse_grad_cache_capsule_destructor);
     if (capsule == NULL) { sparse_grad_cache_release(cache); return NULL; }
     return capsule;
@@ -493,6 +496,77 @@ PyObject *free_grad_mat_context(PyObject *self, PyObject *args)
     if (*link == ctx) *link = ctx->next;
     epc_context_release_arrays(ctx);
     Py_RETURN_NONE;
+}
+
+/* Y[n,i,mu,s] = sum_{j,lambda} D^s[i,mu,j,lambda] X[n,j,lambda].
+ * X already includes the initial Bloch phase. Each thread owns complete
+ * output cells, so repeated contributions accumulate in CSR block order. */
+PyObject *epc_project_initial_sparse(PyObject *self, PyObject *args)
+{
+    import_array();
+    PyObject *capsule;
+    PyArrayObject *waves;
+    int natoms;
+    if (!PyArg_ParseTuple(args, "OO!i:epc_project_initial_sparse",
+                          &capsule, &PyArray_Type, &waves, &natoms))
+        return NULL;
+    const int complex_data = PyCapsule_IsValid(capsule, COMPLEX_GRAD_CACHE_CAPSULE);
+    SparseGradCache *cache = PyCapsule_GetPointer(
+        capsule, complex_data ? COMPLEX_GRAD_CACHE_CAPSULE : SPARSE_GRAD_CACHE_CAPSULE);
+    if (!cache) return NULL;
+    if (PyArray_NDIM(waves) != 3 || PyArray_TYPE(waves) != NPY_CDOUBLE ||
+        !PyArray_ISCARRAY_RO(waves) || !PyArray_ISNOTSWAPPED(waves) || natoms <= 0) {
+        PyErr_SetString(PyExc_ValueError,
+                        "expected contiguous complex128 (band, cell, orbital) waves and positive natoms");
+        return NULL;
+    }
+    const npy_intp nb = PyArray_DIM(waves, 0), nc = PyArray_DIM(waves, 1);
+    const npy_intp no = PyArray_DIM(waves, 2), ns = (npy_intp)3 * natoms;
+    if (no <= 0 || (cache->n_entries && no != cache->norbs)) {
+        PyErr_SetString(PyExc_ValueError, "gradient and wave orbital counts differ");
+        return NULL;
+    }
+    for (Py_ssize_t e = 0; e < cache->n_entries; ++e) {
+        if (cache->icell[e] >= nc || cache->jcell[e] >= nc || cache->iatom[e] >= natoms) {
+            PyErr_SetString(PyExc_ValueError, "gradient cell or atom outside projection dimensions");
+            return NULL;
+        }
+    }
+    npy_intp shape[] = {nb, nc, no, ns};
+    PyArrayObject *result = (PyArrayObject *)PyArray_ZEROS(4, shape, NPY_CDOUBLE, 0);
+    if (!result) return NULL;
+    const double complex *x = DCOMPLEXP(waves);
+    double complex *y = DCOMPLEXP(result);
+    Py_BEGIN_ALLOW_THREADS
+    #pragma omp parallel
+    {
+        const int tid = omp_get_thread_num(), nt = omp_get_num_threads();
+        for (Py_ssize_t e = 0; e < cache->n_entries; ++e) {
+            const npy_intp i = cache->icell[e], j = cache->jcell[e];
+            if (i % nt != tid) continue;
+            const npy_intp s = (npy_intp)3 * cache->iatom[e] + cache->idir[e];
+            const int *ptr = cache->indptr[e], *col = cache->indices[e];
+            const double *data = cache->data[e];
+            for (npy_intp b = 0; b < nb; ++b) {
+                const double complex *initial = x + (b * nc + j) * no;
+                double complex *out = y + (b * nc + i) * no * ns + s;
+                for (npy_intp mu = 0; mu < no; ++mu) {
+                    double complex sum = 0.;
+                    if (complex_data) {
+                        const double complex *values = (const double complex *)data;
+                        for (int p = ptr[mu]; p < ptr[mu + 1]; ++p)
+                            sum += values[p] * initial[col[p]];
+                    } else {
+                        for (int p = ptr[mu]; p < ptr[mu + 1]; ++p)
+                            sum += data[p] * initial[col[p]];
+                    }
+                    out[mu * ns] += sum;
+                }
+            }
+        }
+    }
+    Py_END_ALLOW_THREADS
+    return (PyObject *)result;
 }
 
 PyObject *epc_elements_cal_helper_sparse(PyObject *self, PyObject *args)
@@ -604,6 +678,28 @@ PyObject *epc_elements_cal_helper_sparse(PyObject *self, PyObject *args)
     Py_RETURN_NONE;
 }
 
+/* The optional final argument is a complex short-range amplitude. All
+ * energy masks, corrections and observable-specific reductions stay here.
+ * Scalar calls omit the leading k dimension (nk < 0). */
+static int read_projected_epc(PyObject *obj, int nk, int nb, int mb, int branches,
+                              const double complex **out)
+{
+    *out = NULL;
+    if (obj == NULL || obj == Py_None) return 1;
+    PyArrayObject *array;
+    int batch = nk >= 0;
+    if (!require_c_array(obj, NPY_CDOUBLE, 3 + batch, 0, "short_range", &array))
+        return 0;
+    npy_intp *dims = PyArray_DIMS(array);
+    if (!PyArray_ISNOTSWAPPED(array) || (batch && dims[0] != nk) ||
+        dims[batch] != nb || dims[batch+1] != mb || dims[batch+2] != branches) {
+        PyErr_SetString(PyExc_ValueError, "short_range must have native shape ([k,] initial, final, branch)");
+        return 0;
+    }
+    *out = DCOMPLEXP(array);
+    return 1;
+}
+
 PyObject *eliashberg_spectrum_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
 {
     import_array();
@@ -623,10 +719,11 @@ PyObject *eliashberg_spectrum_cal_EPC_helper_sparse(PyObject *self, PyObject *ar
     double phonon_frequency_cutoff, inv_degaussw, efermi, weight_k;
     int gauss_type = 0;
 
-    if (!PyArg_ParseTuple(args, "OOOOOOOOOOOOOdddd|i", &freq_obj, &atomic_mass_obj, &eigen_vec_phon_obj,
+    PyObject *projected_arg = NULL;
+    if (!PyArg_ParseTuple(args, "OOOOOOOOOOOOOdddd|iO", &freq_obj, &atomic_mass_obj, &eigen_vec_phon_obj,
                           &phase_k_obj, &phase_kpq_obj, &grad_mat_obj, &wave_k_obj, &wave_kpq_obj,
                           &enk_match_table_obj, &emkpq_match_table_obj, &eig_k_obj, &eig_kpq_obj, &epc_strengths_obj,
-                          &phonon_frequency_cutoff, &inv_degaussw, &efermi, &weight_k, &gauss_type))
+                          &phonon_frequency_cutoff, &inv_degaussw, &efermi, &weight_k, &gauss_type, &projected_arg))
     {
         return NULL;
     }
@@ -650,15 +747,19 @@ PyObject *eliashberg_spectrum_cal_EPC_helper_sparse(PyObject *self, PyObject *ar
     int norbs = PyArray_DIMS(wave_k_obj)[1];
     int NB = PyArray_DIMS(eig_k_obj)[0];
     int MB = PyArray_DIMS(eig_kpq_obj)[0];
+    const double complex *projected;
+    if (!read_projected_epc(projected_arg, -1, NB, MB, nbranches, &projected))
+        return NULL;
+
 
     // ====== 优化1: 预提取字典数据到 C 结构体数组（GIL 持有时） ======
-    Py_ssize_t dict_size = PyDict_Size(grad_mat_obj);
+    Py_ssize_t dict_size = projected ? 0 : PyDict_Size(grad_mat_obj);
     DictEntry *dict_entries = (DictEntry *)malloc(dict_size * sizeof(DictEntry));
     {
         PyObject *cell_info_obj, *mat_sp_tuple;
         Py_ssize_t pos = 0;
         int entry_idx = 0;
-        while (PyDict_Next(grad_mat_obj, &pos, &cell_info_obj, &mat_sp_tuple))
+        while (!projected && PyDict_Next(grad_mat_obj, &pos, &cell_info_obj, &mat_sp_tuple))
         {
             int icell = PyLong_AsLong(PyTuple_GetItem(cell_info_obj, 0));
             int jcell = PyLong_AsLong(PyTuple_GetItem(cell_info_obj, 1));
@@ -726,7 +827,7 @@ PyObject *eliashberg_spectrum_cal_EPC_helper_sparse(PyObject *self, PyObject *ar
             double weight_factor = delta_nk * delta_mkq * weight_k;
 
             // 优化2: 预计算 wfn_prod 矩阵
-            for (iorb = 0; iorb < norbs; iorb++)
+            for (iorb = 0; !projected && iorb < norbs; iorb++)
             {
                 double complex conj_wkpq = conj(wave_kpq[INDEX2D(norbs, iband, iorb)]);
                 for (jorb = 0; jorb < norbs; jorb++)
@@ -741,7 +842,7 @@ PyObject *eliashberg_spectrum_cal_EPC_helper_sparse(PyObject *self, PyObject *ar
                 if (freq[ibranch] < phonon_frequency_cutoff)
                     continue;
 
-                epc = 0.0 + 0.0 * I;
+                epc = projected ? projected[((size_t)jband * MB + iband) * nbranches + ibranch] : 0.0;
                 for (e = 0; e < dict_size; e++)
                 {
                     DictEntry *de = &dict_entries[e];
@@ -817,14 +918,15 @@ PyObject *eliashberg_spectrum_cal_EPC_helper_sparse_batch(PyObject *self, PyObje
     PyObject *cache_arg, *wave_k_arg, *wave_kpq_arg, *enk_arg, *emkpq_arg;
     PyObject *eig_k_arg, *eig_kpq_arg, *weight_arg, *out_arg;
     PyObject *cutoff_arg, *inv_arg, *efermi_arg, *gauss_arg = NULL;
+    PyObject *projected_arg = NULL;
     if (!PyArg_UnpackTuple(args,
                            "eliashberg_spectrum_cal_EPC_helper_sparse_batch",
-                           17, 18,
+                           17, 19,
                            &freq_arg, &mass_arg, &phon_arg,
                            &phase_k_arg, &phase_kpq_arg, &cache_arg,
                            &wave_k_arg, &wave_kpq_arg, &enk_arg, &emkpq_arg,
                            &eig_k_arg, &eig_kpq_arg, &weight_arg, &out_arg,
-                           &cutoff_arg, &inv_arg, &efermi_arg, &gauss_arg)) {
+                           &cutoff_arg, &inv_arg, &efermi_arg, &gauss_arg, &projected_arg)) {
         return NULL;
     }
 
@@ -886,6 +988,11 @@ PyObject *eliashberg_spectrum_cal_EPC_helper_sparse_batch(PyObject *self, PyObje
     int norbs = (int)norbs_dim;
     int nbranches = (int)nbranches_dim;
     int natoms = (int)natoms_dim;
+    const double complex *projected;
+    if (!read_projected_epc(projected_arg, nk, nb, mb, nbranches, &projected))
+        return NULL;
+    const Py_ssize_t entries = projected ? 0 : cache->n_entries;
+
     int ncell = (int)ncell_dim;
 
 #define ELI_CHECK1(a, d0, name) \
@@ -925,7 +1032,7 @@ PyObject *eliashberg_spectrum_cal_EPC_helper_sparse_batch(PyObject *self, PyObje
                         "cache CSR row count does not match wave-function orbital count");
         return NULL;
     }
-    for (Py_ssize_t entry = 0; entry < cache->n_entries; ++entry) {
+    for (Py_ssize_t entry = 0; entry < entries; ++entry) {
         if (cache->icell[entry] < 0 || cache->icell[entry] >= ncell ||
             cache->jcell[entry] < 0 || cache->jcell[entry] >= ncell ||
             cache->iatom[entry] < 0 || cache->iatom[entry] >= natoms ||
@@ -957,10 +1064,10 @@ PyObject *eliashberg_spectrum_cal_EPC_helper_sparse_batch(PyObject *self, PyObje
      * bounded native scratch budget.  If the gradient dictionary is unusually
      * large, compute the phase product inline instead of turning the cache
      * into an unbounded allocation. */
-    int phase_cached = 1;
+    int phase_cached = entries > 0;
     size_t phase_count = 0, phase_bytes = 0;
     if (!checked_size_mul((size_t)requested_threads,
-                          (size_t)cache->n_entries, &phase_count) ||
+                          (size_t)entries, &phase_count) ||
         !checked_size_mul(phase_count, sizeof(double complex), &phase_bytes) ||
         phase_bytes > ELIASHBERG_BATCH_SCRATCH_LIMIT - phon_bytes) {
         phase_cached = 0;
@@ -1029,7 +1136,7 @@ PyObject *eliashberg_spectrum_cal_EPC_helper_sparse_batch(PyObject *self, PyObje
         int tid = omp_get_thread_num();
         double complex *epc = epc_thread + (size_t)tid * (size_t)nbranches;
         double complex *phase = phase_cached ?
-            phase_thread + (size_t)tid * (size_t)cache->n_entries : NULL;
+            phase_thread + (size_t)tid * (size_t)entries : NULL;
 #pragma omp single
         actual_threads = omp_get_num_threads();
 #pragma omp for schedule(dynamic, 1)
@@ -1041,7 +1148,7 @@ PyObject *eliashberg_spectrum_cal_EPC_helper_sparse_batch(PyObject *self, PyObje
             size_t wave_kpq_base = (size_t)ik * (size_t)mb * (size_t)norbs;
             size_t out_base = (size_t)ik * (size_t)nbranches;
             if (phase_cached) {
-                for (Py_ssize_t entry = 0; entry < cache->n_entries; ++entry) {
+                for (Py_ssize_t entry = 0; entry < entries; ++entry) {
                     phase[entry] =
                         conj(phase_kpq[phase_base + (size_t)cache->icell[entry]]) *
                         phase_k[phase_base + (size_t)cache->jcell[entry]];
@@ -1058,7 +1165,7 @@ PyObject *eliashberg_spectrum_cal_EPC_helper_sparse_batch(PyObject *self, PyObje
                     double weight_factor = delta_n * delta_m * weight_k[ik];
                     for (int ibranch = 0; ibranch < nbranches; ++ibranch)
                         epc[ibranch] = 0.0 + 0.0 * I;
-                    for (Py_ssize_t entry = 0; entry < cache->n_entries; ++entry) {
+                    for (Py_ssize_t entry = 0; entry < entries; ++entry) {
                         double complex electronic_element = 0.0 + 0.0 * I;
                         int *indptr = cache->indptr[entry];
                         int *indices = cache->indices[entry];
@@ -1085,6 +1192,8 @@ PyObject *eliashberg_spectrum_cal_EPC_helper_sparse_batch(PyObject *self, PyObje
                         }
                     }
                     for (int ibranch = 0; ibranch < nbranches; ++ibranch) {
+                        if (projected && freq[ibranch] >= cutoff)
+                            epc[ibranch] = projected[((eig_k_base + jband) * mb + iband) * nbranches + ibranch];
                         double real_part = creal(epc[ibranch]);
                         double imag_part = cimag(epc[ibranch]);
                         out[out_base + (size_t)ibranch] +=
@@ -1311,8 +1420,9 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_soc(PyObject *self, PyObject *ar
     int is_rmp;
     int is_ibte;
 
-    if (!PyArg_ParseTuple(args, 
-            "OOOOOOOOOOOOOOOOOOOddii",
+    PyObject *projected_arg = NULL;
+    if (!PyArg_ParseTuple(args,
+            "OOOOOOOOOOOOOOOOOOOddii|O",
             &freq_obj,         // 1
             &atomic_mass_obj,  // 2
             &eigen_vec_phon_obj, // 3
@@ -1335,7 +1445,7 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_soc(PyObject *self, PyObject *ar
             &inv_degauss,      // 20
             &weight_q,         // 21
             &is_rmp,           // 22
-            &is_ibte))         // 23
+            &is_ibte, &projected_arg))         // 23
     {
         return NULL;
     }
@@ -1364,6 +1474,9 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_soc(PyObject *self, PyObject *ar
     int norbs = PyArray_DIMS(wave_k_obj)[1];
     int NB = PyArray_DIMS(eig_k_obj)[0];
     int MB = PyArray_DIMS(eig_kpq_obj)[0];
+    const double complex *projected;
+    if (!read_projected_epc(projected_arg, -1, NB, MB, nbranches, &projected))
+        return NULL;
 
     // 索引指标
     int iorb, jorb, icell, jcell, ibranch, iatom, idir, iband, jband, zero, idx_val;
@@ -1373,7 +1486,7 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_soc(PyObject *self, PyObject *ar
     double trans_temp;
 
     // Pre-extract grad_mat dict into C arrays to avoid Python API calls in OpenMP region
-    int n_entries = (int)PyDict_Size(grad_mat_obj);
+    int n_entries = projected ? 0 : (int)PyDict_Size(grad_mat_obj);
     int *gm_icell = (int *)malloc(n_entries * sizeof(int));
     int *gm_jcell = (int *)malloc(n_entries * sizeof(int));
     int *gm_iatom = (int *)malloc(n_entries * sizeof(int));
@@ -1385,7 +1498,7 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_soc(PyObject *self, PyObject *ar
         PyObject *key_tmp, *val_tmp;
         Py_ssize_t pos_tmp = 0;
         int entry_idx = 0;
-        while (PyDict_Next(grad_mat_obj, &pos_tmp, &key_tmp, &val_tmp))
+        while (!projected && PyDict_Next(grad_mat_obj, &pos_tmp, &key_tmp, &val_tmp))
         {
             gm_icell[entry_idx] = (int)PyLong_AsLong(PyTuple_GetItem(key_tmp, 0));
             gm_jcell[entry_idx] = (int)PyLong_AsLong(PyTuple_GetItem(key_tmp, 1));
@@ -1452,7 +1565,7 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_soc(PyObject *self, PyObject *ar
                 {
                     continue;
                 }
-                epc = 0.0 + 0.0 * I;
+                epc = projected ? projected[((size_t)jband * MB + iband) * nbranches + ibranch] : 0.0;
                 for (ie = 0; ie < n_entries; ie++)
                 {
                     icell = gm_icell[ie];
@@ -1547,8 +1660,9 @@ PyObject *scattering_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
     double inv_degauss, weight_q;
     int is_rmp;
     int is_ibte;
+    PyObject *projected_arg = NULL;
     if (!PyArg_ParseTuple(args,
-            "OOOOOOOOOOOOOOOOOOOOddii",
+            "OOOOOOOOOOOOOOOOOOOOddii|O",
             &freq_obj,         // 1
             &atomic_mass_obj,  // 2
             &eigen_vec_phon_obj, // 3
@@ -1572,7 +1686,7 @@ PyObject *scattering_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
             &inv_degauss,      // 21
             &weight_q,         // 22
             &is_rmp,           // 23
-            &is_ibte))         // 24
+            &is_ibte, &projected_arg))         // 24
     {
         return NULL;
     }
@@ -1605,6 +1719,10 @@ PyObject *scattering_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
     int norbs = PyArray_DIMS(wave_k_obj)[1];
     int NB = PyArray_DIMS(eig_k_obj)[0];
     int MB = PyArray_DIMS(eig_kpq_obj)[0];
+    const double complex *projected;
+    if (!read_projected_epc(projected_arg, -1, NB, MB, nbranches, &projected))
+        return NULL;
+
 
     // 索引指标
     int iorb, jorb, icell, jcell, ibranch, iatom, idir, iband, jband, zero, idx_val;
@@ -1614,7 +1732,7 @@ PyObject *scattering_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
     double trans_temp;
 
     // Pre-extract grad_mat dict into C arrays to avoid Python API calls in OpenMP region
-    int n_entries = (int)PyDict_Size(grad_mat_obj);
+    int n_entries = projected ? 0 : (int)PyDict_Size(grad_mat_obj);
     int *gm_icell = (int *)malloc(n_entries * sizeof(int));
     int *gm_jcell = (int *)malloc(n_entries * sizeof(int));
     int *gm_iatom = (int *)malloc(n_entries * sizeof(int));
@@ -1626,7 +1744,7 @@ PyObject *scattering_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
         PyObject *key_tmp, *val_tmp;
         Py_ssize_t pos_tmp = 0;
         int entry_idx = 0;
-        while (PyDict_Next(grad_mat_obj, &pos_tmp, &key_tmp, &val_tmp))
+        while (!projected && PyDict_Next(grad_mat_obj, &pos_tmp, &key_tmp, &val_tmp))
         {
             gm_icell[entry_idx] = (int)PyLong_AsLong(PyTuple_GetItem(key_tmp, 0));
             gm_jcell[entry_idx] = (int)PyLong_AsLong(PyTuple_GetItem(key_tmp, 1));
@@ -1693,7 +1811,7 @@ PyObject *scattering_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
                     continue;
                 }
                 scatt_rate_single_tmp = 0;
-                epc = 0.0 + 0.0 * I;
+                epc = projected ? projected[((size_t)jband * MB + iband) * nbranches + ibranch] : 0.0;
                 for (ie = 0; ie < n_entries; ie++)
                 {
                     icell = gm_icell[ie];
@@ -1775,12 +1893,13 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_batch(PyObject *self, PyObject *
     import_array();
     (void)self;
     PyObject *arg[24];
+    PyObject *projected_arg = NULL;
     if (!PyArg_UnpackTuple(args, "scattering_rate_cal_EPC_helper_sparse_batch",
-                           24, 24, &arg[0], &arg[1], &arg[2], &arg[3],
+                           24, 25, &arg[0], &arg[1], &arg[2], &arg[3],
                            &arg[4], &arg[5], &arg[6], &arg[7], &arg[8],
                            &arg[9], &arg[10], &arg[11], &arg[12], &arg[13],
                            &arg[14], &arg[15], &arg[16], &arg[17], &arg[18],
-                           &arg[19], &arg[20], &arg[21], &arg[22], &arg[23]))
+                           &arg[19], &arg[20], &arg[21], &arg[22], &arg[23], &projected_arg))
         return NULL;
 
     double inv_degauss = PyFloat_AsDouble(arg[20]);
@@ -1843,6 +1962,11 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_batch(PyObject *self, PyObject *
     int nk = (int)nk_d, nb = (int)nb_d, mb = (int)mb_d;
     int norbs = (int)norbs_d, ncell = (int)ncell_d;
     int natoms = (int)natoms_d, nbranches = (int)nbranches_d;
+    const double complex *projected;
+    if (!read_projected_epc(projected_arg, nk, nb, mb, nbranches, &projected))
+        return NULL;
+    const Py_ssize_t entries = projected ? 0 : cache->n_entries;
+
 #define MOB_CHECK_SHAPE(array, name, ...) do { \
         const npy_intp expected[] = {__VA_ARGS__}; \
         for (int dimension = 0; dimension < PyArray_NDIM(array); ++dimension) { \
@@ -1870,11 +1994,11 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_batch(PyObject *self, PyObject *
     if (a[17]) MOB_CHECK_SHAPE(a[17], "scatt_rate_res", nk_d, nb_d, nbranches_d);
     if (a[18]) MOB_CHECK_SHAPE(a[18], "trans_out", nk_d, nb_d, mb_d);
 #undef MOB_CHECK_SHAPE
-    if (cache->n_entries > 0 && cache->norbs != norbs) {
+    if (entries > 0 && cache->norbs != norbs) {
         PyErr_SetString(PyExc_ValueError, "cache orbital dimension does not match wave arrays");
         return NULL;
     }
-    for (Py_ssize_t ie = 0; ie < cache->n_entries; ++ie) {
+    for (Py_ssize_t ie = 0; ie < entries; ++ie) {
         if (cache->icell[ie] >= ncell || cache->jcell[ie] >= ncell ||
             cache->iatom[ie] >= natoms || cache->idir[ie] >= 3) {
             PyErr_SetString(PyExc_ValueError, "cache cell or atom index exceeds array shape");
@@ -1916,12 +2040,12 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_batch(PyObject *self, PyObject *
     if (requested_threads < 1) requested_threads = 1;
     size_t scratch_count, scratch_bytes;
     if (!checked_size_mul((size_t)requested_threads,
-                          (size_t)cache->n_entries, &scratch_count) ||
+                          (size_t)entries, &scratch_count) ||
         !checked_size_mul(scratch_count, sizeof(double complex),
                           &scratch_bytes) ||
         scratch_bytes > (size_t)64 * 1024 * 1024) {
         requested_threads = 1;
-        if (!checked_size_mul((size_t)cache->n_entries,
+        if (!checked_size_mul((size_t)entries,
                               sizeof(double complex), &scratch_bytes) ||
             scratch_bytes > (size_t)64 * 1024 * 1024) {
             free(factor_table);
@@ -1929,7 +2053,7 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_batch(PyObject *self, PyObject *
                             "mobility sparse batch scratch exceeds 64 MiB");
             return NULL;
         }
-        scratch_count = (size_t)cache->n_entries;
+        scratch_count = (size_t)entries;
     }
     double complex *phase_scratch = scratch_count > 0 ?
         (double complex *)malloc(scratch_bytes) : NULL;
@@ -1947,10 +2071,10 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_batch(PyObject *self, PyObject *
 #pragma omp parallel num_threads(requested_threads)
     {
         int tid = omp_get_thread_num();
-        double complex *phase_entry = cache->n_entries > 0 ?
-            phase_scratch + (size_t)tid * (size_t)cache->n_entries : NULL;
-        double complex *entry_element = cache->n_entries > 0 ?
-            entry_scratch + (size_t)tid * (size_t)cache->n_entries : NULL;
+        double complex *phase_entry = entries > 0 ?
+            phase_scratch + (size_t)tid * (size_t)entries : NULL;
+        double complex *entry_element = entries > 0 ?
+            entry_scratch + (size_t)tid * (size_t)entries : NULL;
 #pragma omp for schedule(static)
         for (int ik = 0; ik < nk; ++ik) {
         size_t k_nb = (size_t)ik * (size_t)nb;
@@ -1960,7 +2084,7 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_batch(PyObject *self, PyObject *
         size_t k_wave_m = k_mb * (size_t)norbs;
         size_t k_pair = k_nb * (size_t)mb;
         size_t k_branch = k_pair * (size_t)nbranches;
-        for (Py_ssize_t ie = 0; ie < cache->n_entries; ++ie) {
+        for (Py_ssize_t ie = 0; ie < entries; ++ie) {
             phase_entry[ie] =
                 conj(phase_kpq[k_phase + (size_t)cache->icell[ie]]) *
                 phase_k[k_phase + (size_t)cache->jcell[ie]];
@@ -1986,7 +2110,7 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_batch(PyObject *self, PyObject *
                     (size_t)jband * (size_t)norbs;
                 size_t wave_m_base = k_wave_m +
                     (size_t)iband * (size_t)norbs;
-                for (Py_ssize_t ie = 0; ie < cache->n_entries; ++ie) {
+                for (Py_ssize_t ie = 0; ie < entries; ++ie) {
                     const int *indptr = cache->indptr[ie];
                     const int *indices = cache->indices[ie];
                     const double *data = cache->data[ie];
@@ -2013,8 +2137,8 @@ PyObject *scattering_rate_cal_EPC_helper_sparse_batch(PyObject *self, PyObject *
                         ((size_t)jband * (size_t)mb + (size_t)iband) *
                         (size_t)nbranches + (size_t)branch;
                     if (!match[branch_idx]) continue;
-                    double complex epc = 0.0 + 0.0 * I;
-                    for (Py_ssize_t ie = 0; ie < cache->n_entries; ++ie) {
+                    double complex epc = projected ? projected[branch_idx] : 0.0;
+                    for (Py_ssize_t ie = 0; ie < entries; ++ie) {
                         int atom = cache->iatom[ie];
                         epc += entry_element[ie] *
                             factor_table[(size_t)branch * (size_t)natoms +
@@ -2085,7 +2209,8 @@ PyObject *breakdown_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
     PyArrayObject *breakdown_rate_obj;
     PyObject *breakdown_rate_mode_obj;
     double inv_degauss, weight_q;
-    if (!PyArg_ParseTuple(args, "OOOOOOOOOOOOOOOOdd",
+    PyObject *projected_arg = NULL;
+    if (!PyArg_ParseTuple(args, "OOOOOOOOOOOOOOOOdd|O",
                         &freq_obj, &atomic_mass_obj, &eigen_vec_phon_obj,
                         &phase_k_obj, &phase_kpq_obj, &grad_mat_obj,
                         &wave_k_obj, &wave_kpq_obj,
@@ -2093,7 +2218,7 @@ PyObject *breakdown_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
                         &eig_k_obj, &eig_kpq_obj, &bose_qvs_obj,
                         &epc_corr_obj, &breakdown_rate_obj,
                         &breakdown_rate_mode_obj,
-                        &inv_degauss, &weight_q))
+                        &inv_degauss, &weight_q, &projected_arg))
     {
         return NULL;
     }
@@ -2123,6 +2248,10 @@ PyObject *breakdown_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
     int norbs = PyArray_DIMS(wave_k_obj)[1];
     int NB = PyArray_DIMS(eig_k_obj)[0];
     int MB = PyArray_DIMS(eig_kpq_obj)[0];
+    const double complex *projected;
+    if (!read_projected_epc(projected_arg, -1, NB, MB, nbranches, &projected))
+        return NULL;
+
 
     int iorb, jorb, ibranch, iatom, idir, iband, jband, zero, idx_val, ie;
     double g2_tmp, delta_f1, delta_f2, result, arg, tmp_r1, tmp_r2;
@@ -2130,7 +2259,7 @@ PyObject *breakdown_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
     double scatt_rate_single, eloss_rate_single;
 
     // --- Pre-extract Python dict data into C arrays (GIL-safe) ---
-    int n_entries = (int)PyDict_Size(grad_mat_obj);
+    int n_entries = projected ? 0 : (int)PyDict_Size(grad_mat_obj);
     int *icell_arr = (int *)malloc(n_entries * sizeof(int));
     int *jcell_arr = (int *)malloc(n_entries * sizeof(int));
     int *iatom_arr = (int *)malloc(n_entries * sizeof(int));
@@ -2142,7 +2271,7 @@ PyObject *breakdown_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
     PyObject *cell_info_obj, *mat_sp_tuple;
     Py_ssize_t pos = 0;
     int entry_idx = 0;
-    while (PyDict_Next(grad_mat_obj, &pos, &cell_info_obj, &mat_sp_tuple))
+    while (!projected && PyDict_Next(grad_mat_obj, &pos, &cell_info_obj, &mat_sp_tuple))
     {
         icell_arr[entry_idx] = (int)PyLong_AsLong(PyTuple_GetItem(cell_info_obj, 0));
         jcell_arr[entry_idx] = (int)PyLong_AsLong(PyTuple_GetItem(cell_info_obj, 1));
@@ -2181,7 +2310,7 @@ PyObject *breakdown_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
         }
         for (iband = 0; iband < MB; iband++)
         {
-            for (iorb = 0; iorb < norbs; iorb++)
+            for (iorb = 0; !projected && iorb < norbs; iorb++)
             {
                 double complex wkpq_conj = conj(wave_kpq[INDEX2D(norbs, iband, iorb)]);
                 for (jorb = 0; jorb < norbs; jorb++)
@@ -2200,7 +2329,7 @@ PyObject *breakdown_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args)
                 {
                     continue;
                 }
-                epc = 0.0 + 0.0 * I;
+                epc = projected ? projected[((size_t)jband * MB + iband) * nbranches + ibranch] : 0.0;
 
                 for (ie = 0; ie < n_entries; ie++)
                 {
@@ -2278,12 +2407,13 @@ PyObject *transport_eliashberg_function_cal_EPC_iso_helper_sparse(PyObject *self
     PyArrayObject *epc_strengths_tr_obj;
     double phonon_frequency_cutoff, inv_degaussw, efermi;
 
-    if (!PyArg_ParseTuple(args, "OOOOOOOOOOOOOOOOddd",
+    PyObject *projected_arg = NULL;
+    if (!PyArg_ParseTuple(args, "OOOOOOOOOOOOOOOOddd|O",
                         &freq_obj, &atomic_mass_obj, &eigen_vec_phon_obj,
                         &phase_k_obj, &phase_kpq_obj, &grad_mat_obj, &wave_k_obj,
                         &wave_kpq_obj, &enk_match_table_obj, &emkpq_match_table_obj, &eig_k_obj,
                         &eig_kpq_obj, &vnk_obj, &vmkq_obj, &epc_strengths_obj, &epc_strengths_tr_obj,
-                        &phonon_frequency_cutoff, &inv_degaussw, &efermi))
+                        &phonon_frequency_cutoff, &inv_degaussw, &efermi, &projected_arg))
     {
         return NULL;
     }
@@ -2310,13 +2440,17 @@ PyObject *transport_eliashberg_function_cal_EPC_iso_helper_sparse(PyObject *self
     int norbs = PyArray_DIMS(wave_k_obj)[1];
     int NB = PyArray_DIMS(eig_k_obj)[0];
     int MB = PyArray_DIMS(eig_kpq_obj)[0];
+    const double complex *projected;
+    if (!read_projected_epc(projected_arg, -1, NB, MB, nbranches, &projected))
+        return NULL;
+
 
     // 索引指标
     int iorb, jorb, icell, jcell, ibranch, iatom, idir, iband, jband, zero, idx_val;
     double factor, g2_tmp, delta_nk, delta_mkq, result, arg, tmp_r1, tmp_r2, vel_factor;
     double complex epc, tmp1, tmp2;
 
-    int n_entries = (int)PyDict_Size(grad_mat_obj);
+    int n_entries = projected ? 0 : (int)PyDict_Size(grad_mat_obj);
     int *icell_arr = (int *)malloc(n_entries * sizeof(int));
     int *jcell_arr = (int *)malloc(n_entries * sizeof(int));
     int *iatom_arr = (int *)malloc(n_entries * sizeof(int));
@@ -2326,8 +2460,8 @@ PyObject *transport_eliashberg_function_cal_EPC_iso_helper_sparse(PyObject *self
     int **indptr_arr = (int **)malloc(n_entries * sizeof(int *));
     double complex *phase_product = (double complex *)malloc(n_entries * sizeof(double complex));
 
-    if (icell_arr == NULL || jcell_arr == NULL || iatom_arr == NULL || idir_arr == NULL ||
-        data_arr == NULL || indices_arr == NULL || indptr_arr == NULL || phase_product == NULL)
+    if (n_entries && (icell_arr == NULL || jcell_arr == NULL || iatom_arr == NULL || idir_arr == NULL ||
+        data_arr == NULL || indices_arr == NULL || indptr_arr == NULL || phase_product == NULL))
     {
         free(icell_arr);
         free(jcell_arr);
@@ -2344,7 +2478,7 @@ PyObject *transport_eliashberg_function_cal_EPC_iso_helper_sparse(PyObject *self
     PyObject *cell_info_obj, *mat_sp_tuple;
     Py_ssize_t pos = 0;
     int entry_idx = 0;
-    while (PyDict_Next(grad_mat_obj, &pos, &cell_info_obj, &mat_sp_tuple))
+    while (!projected && PyDict_Next(grad_mat_obj, &pos, &cell_info_obj, &mat_sp_tuple))
     {
         int icell_tmp = (int)PyLong_AsLong(PyTuple_GetItem(cell_info_obj, 0));
         int jcell_tmp = (int)PyLong_AsLong(PyTuple_GetItem(cell_info_obj, 1));
@@ -2392,7 +2526,7 @@ PyObject *transport_eliashberg_function_cal_EPC_iso_helper_sparse(PyObject *self
                 {
                     continue;
                 }
-                epc = 0.0 + 0.0 * I;
+                epc = projected ? projected[((size_t)jband * MB + iband) * nbranches + ibranch] : 0.0;
 
                 // 遍历字
                 for (int ie = 0; ie < n_entries; ie++)
@@ -2458,8 +2592,9 @@ PyObject *dynamics_setup_helper_sparse(PyObject *self, PyObject *args)
     int ik;
     int ikpq;
     int is_rmp;
+    PyObject *projected_arg = NULL;
     if (!PyArg_ParseTuple(args,
-            "OOOOOOOOOOOOOOOiii",
+            "OOOOOOOOOOOOOOOiii|O",
             &freq_obj,         // 1
             &atomic_mass_obj,  // 2
             &eigen_vec_phon_obj, // 3
@@ -2477,7 +2612,7 @@ PyObject *dynamics_setup_helper_sparse(PyObject *self, PyObject *args)
             &scat_data_obj,   // 15
             &ik,   // 16
             &ikpq,   // 17
-            &is_rmp))         // 18
+            &is_rmp, &projected_arg))         // 18
     {
         return NULL;
     }
@@ -2502,13 +2637,17 @@ PyObject *dynamics_setup_helper_sparse(PyObject *self, PyObject *args)
     int norbs = PyArray_DIMS(wave_k_obj)[1];
     int NB = PyArray_DIMS(eig_k_obj)[0];
     int MB = PyArray_DIMS(eig_kpq_obj)[0];
+    const double complex *projected;
+    if (!read_projected_epc(projected_arg, -1, NB, MB, nbranches, &projected))
+        return NULL;
+
 
     // 索引指标
     int iorb, jorb, icell, jcell, ibranch, iatom, idir, iband, jband, idx_val;
     double factor, g2_tmp;
     double complex epc, tmp1, tmp2;
 
-    int n_entries = (int)PyDict_Size(grad_mat_obj);
+    int n_entries = projected ? 0 : (int)PyDict_Size(grad_mat_obj);
     int *icell_arr = (int *)malloc(n_entries * sizeof(int));
     int *jcell_arr = (int *)malloc(n_entries * sizeof(int));
     int *iatom_arr = (int *)malloc(n_entries * sizeof(int));
@@ -2518,8 +2657,8 @@ PyObject *dynamics_setup_helper_sparse(PyObject *self, PyObject *args)
     int **indptr_arr = (int **)malloc(n_entries * sizeof(int *));
     double complex *phase_product = (double complex *)malloc(n_entries * sizeof(double complex));
 
-    if (icell_arr == NULL || jcell_arr == NULL || iatom_arr == NULL || idir_arr == NULL ||
-        data_arr == NULL || indices_arr == NULL || indptr_arr == NULL || phase_product == NULL)
+    if (n_entries && (icell_arr == NULL || jcell_arr == NULL || iatom_arr == NULL || idir_arr == NULL ||
+        data_arr == NULL || indices_arr == NULL || indptr_arr == NULL || phase_product == NULL))
     {
         free(icell_arr);
         free(jcell_arr);
@@ -2536,7 +2675,7 @@ PyObject *dynamics_setup_helper_sparse(PyObject *self, PyObject *args)
     PyObject *cell_info_obj, *mat_sp_tuple;
     Py_ssize_t pos = 0;
     int entry_idx = 0;
-    while (PyDict_Next(grad_mat_obj, &pos, &cell_info_obj, &mat_sp_tuple))
+    while (!projected && PyDict_Next(grad_mat_obj, &pos, &cell_info_obj, &mat_sp_tuple))
     {
         int icell_tmp = (int)PyLong_AsLong(PyTuple_GetItem(cell_info_obj, 0));
         int jcell_tmp = (int)PyLong_AsLong(PyTuple_GetItem(cell_info_obj, 1));
@@ -2573,7 +2712,7 @@ PyObject *dynamics_setup_helper_sparse(PyObject *self, PyObject *args)
                 {
                     continue;
                 }
-                epc = 0.0 + 0.0 * I;
+                epc = projected ? projected[((size_t)jband * MB + iband) * nbranches + ibranch] : 0.0;
                 for (int ie = 0; ie < n_entries; ie++)
                 {
                     // 获取 icell, jcell, iatom, idir
@@ -2652,8 +2791,9 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse(PyObject *self, PyObject *a
     double weight_q;
     double eta;
 
+    PyObject *projected_arg = NULL;
     if (!PyArg_ParseTuple(args,
-            "OOOOOOOOOOOOOOOOdd",
+            "OOOOOOOOOOOOOOOOdd|O",
             &freq_obj,         // 1
             &atomic_mass_obj,  // 2
             &eigen_vec_phon_obj, // 3
@@ -2671,7 +2811,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse(PyObject *self, PyObject *a
             &self_energy_obj,   // 15
             &omega_list_obj,  // 16
             &weight_q,         // 17
-            &eta             // 18
+            &eta, &projected_arg
         ))
     {
         return NULL;
@@ -2701,6 +2841,10 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse(PyObject *self, PyObject *a
     int norbs = PyArray_DIMS(wave_k_obj)[1];
     int NB = PyArray_DIMS(wave_k_obj)[0];
     int MB = PyArray_DIMS(eig_kpq_obj)[0];
+    const double complex *projected;
+    if (!read_projected_epc(projected_arg, -1, NB, MB, nbranches, &projected))
+        return NULL;
+
     int nomegas = PyArray_DIMS(omega_list_obj)[0];
 
     int iorb, jorb, icell, jcell, ibranch, iatom, idir, iband, jband, idx_val;
@@ -2711,7 +2855,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse(PyObject *self, PyObject *a
 
     unsigned long long t_alloc = epc_clock_ns();
     EPCGradMatContext *prepared_ctx = epc_context_find(grad_mat_obj);
-    int n_entries = prepared_ctx ? (int)prepared_ctx->n_entries : (int)PyDict_Size(grad_mat_obj);
+    int n_entries = projected ? 0 : prepared_ctx ? (int)prepared_ctx->n_entries : (int)PyDict_Size(grad_mat_obj);
     int *icell_arr = prepared_ctx ? prepared_ctx->icell_arr : (int *)malloc(n_entries * sizeof(int));
     int *jcell_arr = prepared_ctx ? prepared_ctx->jcell_arr : (int *)malloc(n_entries * sizeof(int));
     int *iatom_arr = prepared_ctx ? prepared_ctx->iatom_arr : (int *)malloc(n_entries * sizeof(int));
@@ -2721,8 +2865,8 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse(PyObject *self, PyObject *a
     int **indptr_arr = prepared_ctx ? prepared_ctx->indptr_arr : (int **)malloc(n_entries * sizeof(int *));
     double complex *phase_product = (double complex *)malloc(n_entries * sizeof(double complex));
 
-    if (icell_arr == NULL || jcell_arr == NULL || iatom_arr == NULL || idir_arr == NULL ||
-        data_arr == NULL || indices_arr == NULL || indptr_arr == NULL || phase_product == NULL)
+    if (n_entries && (icell_arr == NULL || jcell_arr == NULL || iatom_arr == NULL || idir_arr == NULL ||
+        data_arr == NULL || indices_arr == NULL || indptr_arr == NULL || phase_product == NULL))
     {
         if (!prepared_ctx) {
             free(icell_arr); free(jcell_arr); free(iatom_arr); free(idir_arr);
@@ -2744,7 +2888,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse(PyObject *self, PyObject *a
         PyObject *cell_info_obj, *mat_sp_tuple;
         Py_ssize_t pos = 0;
         unsigned long long t_parse = epc_clock_ns();
-        while (PyDict_Next(grad_mat_obj, &pos, &cell_info_obj, &mat_sp_tuple))
+        while (!projected && PyDict_Next(grad_mat_obj, &pos, &cell_info_obj, &mat_sp_tuple))
         {
             unsigned long long t_phase = epc_clock_ns();
             int icell_tmp = (int)PyLong_AsLong(PyTuple_GetItem(cell_info_obj, 0));
@@ -2784,7 +2928,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse(PyObject *self, PyObject *a
                 {
                     continue;
                 }
-                epc = 0.0 + 0.0 * I;
+                epc = projected ? projected[((size_t)jband * MB + iband) * nbranches + ibranch] : 0.0;
                 for (int ie = 0; ie < n_entries; ie++)
                 {
                     // 获取 icell, jcell, iatom, idir
@@ -2855,14 +2999,15 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
     PyObject *eta_arg;
     PyObject *sigma_mode_arg = Py_None;
 
+    PyObject *projected_arg = NULL;
     if (!PyArg_UnpackTuple(args, "electron_self_energy_cal_EPC_helper_sparse_batch",
-                           17, 18,
+                           17, 19,
                            &freq_arg, &atomic_mass_arg, &eigen_vec_phon_arg,
                            &phase_k_arg, &phase_kpq_arg, &cache_arg,
                            &wave_k_arg, &wave_kpq_arg, &enk_inside_arg,
                            &match_table_arg, &eig_kpq_arg, &bose_qvs_arg,
                            &fermi_kpqs_arg, &self_energy_arg, &omega_list_arg,
-                           &weight_q_arg, &eta_arg, &sigma_mode_arg)) {
+                           &weight_q_arg, &eta_arg, &sigma_mode_arg, &projected_arg)) {
         return NULL;
     }
 
@@ -2935,6 +3080,11 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
     int norbs = (int)norbs_dim;
     int nbranches = (int)nbranches_dim;
     int natoms = (int)natoms_dim;
+    const double complex *projected;
+    if (!read_projected_epc(projected_arg, nk, nbands, nbands, nbranches, &projected))
+        return NULL;
+    const Py_ssize_t entries = projected ? 0 : cache->n_entries;
+
     int ncell = (int)ncell_dim;
     int nomegas = (int)nomegas_dim;
 
@@ -3010,7 +3160,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
                         "cache CSR row count does not match wave-function orbital count");
         return NULL;
     }
-    for (Py_ssize_t entry = 0; entry < cache->n_entries; entry++) {
+    for (Py_ssize_t entry = 0; entry < entries; entry++) {
         if (cache->icell[entry] >= ncell || cache->jcell[entry] >= ncell ||
             cache->iatom[entry] >= natoms || cache->idir[entry] >= 3) {
             PyErr_SetString(PyExc_ValueError,
@@ -3042,7 +3192,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
 
     int omega_tile = nomegas < 64 ? nomegas : 64;
     int band_block = nbands;
-    int phase_cached = 1;
+    int phase_cached = entries > 0;
     size_t phase_bytes = 0;
     size_t g_branch_bytes = 0;
     size_t g2_bytes = 0;
@@ -3052,7 +3202,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
 
     while (1) {
         size_t temp;
-        if (!checked_size_mul((size_t)cache->n_entries, sizeof(double complex), &phase_bytes) ||
+        if (!checked_size_mul((size_t)entries, sizeof(double complex), &phase_bytes) ||
             !checked_size_mul((size_t)nbranches, sizeof(double complex), &g_branch_bytes) ||
             !checked_size_mul((size_t)band_block * (size_t)nbranches, sizeof(double), &g2_bytes) ||
             !checked_size_mul((size_t)nbranches * (size_t)omega_tile,
@@ -3097,7 +3247,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
     }
 
     size_t phase_total_count = phase_cached ?
-        (size_t)requested_threads * (size_t)cache->n_entries : 0;
+        (size_t)requested_threads * (size_t)entries : 0;
     size_t g_branch_total_count = (size_t)requested_threads * (size_t)nbranches;
     size_t g2_total_count = (size_t)requested_threads * (size_t)band_block * (size_t)nbranches;
     size_t kernel_total_count = (size_t)requested_threads * (size_t)nbranches * (size_t)omega_tile;
@@ -3160,7 +3310,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
     {
         int thread_id = omp_get_thread_num();
         double complex *phase_thread = phase_cached ?
-            phase_product + (size_t)thread_id * (size_t)cache->n_entries : NULL;
+            phase_product + (size_t)thread_id * (size_t)entries : NULL;
         double complex *g_branch_thread =
             g_branch + (size_t)thread_id * (size_t)nbranches;
         double *g2_thread =
@@ -3174,7 +3324,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
 #pragma omp for schedule(dynamic, 1)
         for (int ik = 0; ik < nk; ik++) {
             if (phase_cached) {
-                for (Py_ssize_t entry = 0; entry < cache->n_entries; entry++) {
+                for (Py_ssize_t entry = 0; entry < entries; entry++) {
                     phase_thread[entry] =
                         conj(phase_kpq[(size_t)ik * (size_t)ncell + (size_t)cache->icell[entry]]) *
                         phase_k[(size_t)ik * (size_t)ncell + (size_t)cache->jcell[entry]];
@@ -3210,7 +3360,7 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
                         memset(g_branch_thread, 0,
                                (size_t)nbranches * sizeof(double complex));
 
-                        for (Py_ssize_t entry = 0; entry < cache->n_entries; entry++) {
+                        for (Py_ssize_t entry = 0; entry < entries; entry++) {
                             double complex electronic_element = 0.0 + 0.0 * I;
                             int *indptr = cache->indptr[entry];
                             int *indices = cache->indices[entry];
@@ -3241,6 +3391,10 @@ PyObject *electron_self_energy_cal_EPC_helper_sparse_batch(PyObject *self, PyObj
                         }
 
                         for (int ibranch = 0; ibranch < nbranches; ibranch++) {
+                            if (projected && match_table[match_base + ibranch]) {
+                                size_t pair = ((size_t)ik * nbands + nband) * nbands + mband;
+                                g_branch_thread[ibranch] = projected[pair * nbranches + ibranch];
+                            }
                             double real_part = creal(g_branch_thread[ibranch]);
                             double imag_part = cimag(g_branch_thread[ibranch]);
                             g2_thread[(size_t)nlocal * (size_t)nbranches + (size_t)ibranch] =

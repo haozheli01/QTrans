@@ -5,6 +5,7 @@ from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
 from qtrans.core.logging import log
+from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.calculator.spectra.self_energy_modes import (
     check_mode_output, make_mode_payload, mode_collective_stage, mode_metadata,
 )
@@ -41,6 +42,7 @@ def _spectrum_function_phonon(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_
     return freq_all, phon_vecs_all, omega_list, self_energies, spectrum_func
 
 def _spectrum_function_phonon_dense(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_metal:bool=False):
+    projection = DenseProjector(QTc_obj)
     efocus_threshold, k_grid_all, eigen, eigen_vecs, q_grid_local, _, freq_grid, phon_vecs, apply_correction_for_qs = \
         QTc_obj._transport_prepare(k_grid, q_grid, QTc_obj.bands_indices, band_edge_energy=QTc_obj.efermi, is_metal=is_metal)
     omega_list = np.arange(QTc_obj.SE_erange[0], QTc_obj.SE_erange[1]+QTc_obj.SE_erange[2]/10.0, QTc_obj.SE_erange[2])
@@ -90,12 +92,16 @@ def _spectrum_function_phonon_dense(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarra
                     for jband in range(nbands):
                         if np.abs(eig_kpq[jband] - eig_k[iband]) < QTcts.TENPM10:
                             continue
+                        if not match_table[iband, jband].any():
+                            continue
+                        electronic = projection.pair(
+                            QTc_obj.grad_mat, phase_k, phase_kpq, wave_k[iband], wave_kpq[jband])
                         tmp1 = tmp1_save[jband, iband]
                         for ibranch in range(nbranches):
                             if match_table[iband, jband, ibranch]:
                                 epc = QTc_obj._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
                                                             tmp1, QTc_obj.grad_mat, phase_k, phase_kpq,
-                                                            dipole_correction=False)
+                                                            dipole_correction=False, electronic=electronic)
                                 if apply_correction_for_this_q:
                                     epc = epc + epc_corr[iband, jband, ibranch]
                                     g2_tmp = np.abs(epc) * np.abs(epc)
@@ -216,6 +222,7 @@ def _get_batch_epc_match_table(omega_list: np.ndarray, eig_kpqs: np.ndarray,
     return np.ascontiguousarray(mask, dtype=bool)
 
 def _spectrum_function_electron_epc_dense(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_metal:bool=False):
+    projection = DenseProjector(QTc_obj)
     k_grid = QTc_obj._frac2car(k_grid)
     efocus_threshold, k_grid_local, eigen_local, eigen_vecs_local, _, q_grid_all, freq_grid, phon_vecs, apply_correction_for_qs = \
         QTc_obj._transport_prepare(k_grid, q_grid, QTc_obj.bands_indices, band_edge_energy=QTc_obj.efermi, is_metal=is_metal, reduced_type='q')
@@ -266,12 +273,16 @@ def _spectrum_function_electron_epc_dense(QTc_obj, k_grid:np.ndarray, q_grid:np.
                     tmp1_save = np.einsum('jm,in -> jimn', np.conj(wave_kpq), wave_k)
                 for iband in (np.where(enk_inside_table)[0]):
                     for jband in range(nbands):
+                        if not match_table[iband, jband].any():
+                            continue
+                        electronic = projection.pair(
+                            QTc_obj.grad_mat, phase_k, phase_kpq, wave_k[iband], wave_kpq[jband])
                         tmp1 = tmp1_save[jband, iband]
                         for ibranch in range(nbranches):
                             if match_table[iband, jband, ibranch]:
                                 epc = QTc_obj._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
                                                             tmp1, QTc_obj.grad_mat, phase_k, phase_kpq,
-                                                            dipole_correction=False)
+                                                            dipole_correction=False, electronic=electronic)
                                 if apply_correction_for_this_q:
                                     epc = epc + epc_corr[iband, jband, ibranch]
                                     g2_tmp = np.abs(epc) * np.abs(epc)
@@ -345,6 +356,12 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
 
         enk_inside_all = np.ascontiguousarray(
             (eigen.T >= efocus_threshold[0]) & (eigen.T <= efocus_threshold[1]))
+        # The initial k table stays in the same order for every local q.
+        # Reuse its CSR cache for both the batch kernel and scalar LRC calls.
+        if QTc_obj.spinor_mode == 'none':
+            projector = SparseProjector(QTc_obj, QTc_obj.grad_mat,
+                                        cache=getattr(QTc_obj, '_sparse_grad_cache', None))
+            initial_ids = np.arange(nks)
         if mode_resolved:
             if getattr(QTc_obj, '_sparse_grad_cache', None) is None:
                 raise RuntimeError('The sparse EPC batch cache is unavailable.')
@@ -429,6 +446,9 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
                         k, wave_k, wave_kpq, return_tmp1=False)
                     self_energy_single = np.zeros(
                         (nbands, nbranches, nomegas), dtype=complex, order='C')
+                    projected = projector.args(
+                        ik, phase_k_all[:, ik], phase_kpq_all[ik], wave_k, wave_kpq,
+                        freq, phvec_wap, initial=enk_inside_table, matches=match_table)
                     electron_self_energy_cal_EPC_helper_sparse(
                         np.ascontiguousarray(freq), atomic_mass, phvec_wap,
                         np.ascontiguousarray(phase_k_all[:, ik]),
@@ -438,10 +458,20 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
                         np.ascontiguousarray(match_table), np.ascontiguousarray(eig_kpq),
                         np.ascontiguousarray(bose_qvs), np.ascontiguousarray(fermi_kpqs[ik]),
                         np.ascontiguousarray(epc_corr), self_energy_single,
-                        np.ascontiguousarray(omega_list), weights_q_local[iq], QTc_obj.smeark)
+                        np.ascontiguousarray(omega_list), weights_q_local[iq], QTc_obj.smeark,
+                        *projected)
+                    del projected
                     self_energies_local[ik] += np.sum(self_energy_single, axis=1)
             elif (getattr(QTc_obj, '_sparse_grad_cache', None) is not None and
                   enk_inside_all.any() and match_table_all.any()):
+                projected = projector.args(
+                    initial_ids, phase_k_all.T, phase_kpq_all, eigen_vecs, wave_kpqs,
+                    freq, phvec_wap, initial=enk_inside_all, matches=match_table_all)
+                # Slot 18 is reserved for branch output, including when omitted.
+                # Keep the original 17-argument ABI on the unprojected path.
+                optional = (sigma_mode_local,) if mode_resolved else ()
+                if projected:
+                    optional = (sigma_mode_local if mode_resolved else None, *projected)
                 stats = electron_self_energy_cal_EPC_helper_sparse_batch(
                     np.ascontiguousarray(freq), atomic_mass, phvec_wap,
                     np.ascontiguousarray(phase_k_all.T), phase_kpq_all,
@@ -450,7 +480,8 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
                     np.ascontiguousarray(bose_qvs), fermi_kpqs,
                     self_energies_local, np.ascontiguousarray(omega_list),
                     weights_q_local[iq], QTc_obj.smeark,
-                    *([sigma_mode_local] if mode_resolved else []))
+                    *optional)
+                del optional, projected
                 if mode_resolved:
                     kernel_statistics['calls'] += 1
                     kernel_statistics['kernel_seconds'] += stats['kernel_seconds']
@@ -490,6 +521,7 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
     return eigen_all, omega_list, self_energies, spectrum_func
 
 def _spectrum_function_electron_epc_collinear_dense(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_metal:bool=False):
+    projection = DenseProjector(QTc_obj)
     k_grid = QTc_obj._frac2car(k_grid)
     efocus_threshold, k_grid_local, eigen_local, eigen_vecs_local, _, q_grid_all, freq_grid, phon_vecs, apply_correction_for_qs = \
         QTc_obj._transport_prepare(k_grid, q_grid, QTc_obj.bands_indices, band_edge_energy=QTc_obj.efermi, is_metal=is_metal, reduced_type='q')
@@ -548,12 +580,16 @@ def _spectrum_function_electron_epc_collinear_dense(QTc_obj, k_grid:np.ndarray, 
                         tmp1_save = np.einsum('jm,in -> jimn', np.conj(wave_kpq[ispin]), wave_k[ispin])
                     for iband in (np.where(enk_inside_table[ispin])[0]):
                         for jband in range(nbands):
+                            if not match_table[iband, jband].any():
+                                continue
+                            electronic = projection.pair(
+                                QTc_obj.grad_mat[ispin], phase_k, phase_kpq, wave_k[ispin][iband], wave_kpq[ispin][jband])
                             tmp1 = tmp1_save[jband, iband]
                             for ibranch in range(nbranches):
                                 if match_table[iband, jband, ibranch]:
                                     epc = QTc_obj._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
                                                                 tmp1, QTc_obj.grad_mat[ispin], phase_k, phase_kpq,
-                                                                dipole_correction=False)
+                                                                dipole_correction=False, electronic=electronic)
                                     if apply_correction_for_this_q:
                                         epc = epc + epc_corr[iband, jband, ibranch]
                                         g2_tmp = np.abs(epc) * np.abs(epc)
@@ -607,6 +643,7 @@ def _spectrum_function_electron_epc_collinear_sparse(QTc_obj, k_grid:np.ndarray,
     if QTc_obj.rank == 0:
         logger = time_logger(max(len(q_grid_local), 1), 'spectrum_function_electron_epc_collinear_sparse')
 
+    projectors = SparseProjector.for_spins(QTc_obj)
     for iq, q in enumerate(q_grid_local):
         freq, eigen_vec_phon, apply_correction_for_this_q = freq_grid[iq], phon_vecs[iq], apply_correction_for_qs[iq]
         bose_qvs = bose_weight(freq, QTc_obj.temperature)
@@ -642,6 +679,10 @@ def _spectrum_function_electron_epc_collinear_sparse(QTc_obj, k_grid:np.ndarray,
                 else:
                     epc_corr = np.zeros((nbands, nbands, nbranches), dtype=complex)
                 self_energy_single = np.zeros((nbands, nbranches, nomegas), dtype=complex, order='C')
+                projected = projectors[ispin].args(
+                    ik, phase_k_all[:, ik], phase_kpq_all[:, ik],
+                    wave_k[ispin], wave_kpq[ispin], freq, phvec_wap,
+                    initial=enk_inside_table[ispin], matches=match_table)
                 electron_self_energy_cal_EPC_helper_sparse(freq.copy(), atomic_mass.copy(), phvec_wap.copy(),
                                                             phase_k_all[:, ik].copy(), phase_kpq_all[:, ik].copy(), QTc_obj.grad_mat[ispin],
                                                             wave_k[ispin].copy(), wave_kpq[ispin].copy(),
@@ -649,7 +690,9 @@ def _spectrum_function_electron_epc_collinear_sparse(QTc_obj, k_grid:np.ndarray,
                                                             eig_kpq_shifted.copy(),
                                                             bose_qvs.copy(), fermi_kpqs.copy(),
                                                             epc_corr.copy(), self_energy_single,
-                                                            omega_list.copy(), weights_q_local[iq], QTc_obj.smeark)
+                                                            omega_list.copy(), weights_q_local[iq], QTc_obj.smeark,
+                                                            *projected)
+                del projected
                 self_energies_local[ispin, ik] += np.sum(self_energy_single, axis=1)
         if QTc_obj.rank == 0:
             logger.step(iq+1)

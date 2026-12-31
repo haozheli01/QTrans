@@ -6,6 +6,7 @@ from qtrans.core.constants import QTcts
 from qtrans.core.errors import InputParameterError
 from qtrans.core.logging import log
 from qtrans.core.logging import time_logger
+from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.extensions import eliashberg_spectrum_cal_EPC_helper_sparse
 from qtrans.extensions import eliashberg_spectrum_cal_EPC_helper_sparse_batch
 from qtrans.extensions import prepare_sparse_grad_cache
@@ -49,7 +50,7 @@ def _sparse_epc_q_none_batched(calculator, q, freq, phon_vec_q,
                                k_grid_useful, enks_useful, wave_ks_useful,
                                weights_k_useful, phase_k_all,
                                kpq_energy_table=None, grid2ir_idx=None,
-                               batch_size=1024, grad_cache=None):
+                               batch_size=1024, grad_cache=None, projector=None):
     """Process one non-spin q slice in bounded k batches.
 
     If ``grad_cache`` is a prepared ``SparseGradCache`` capsule, one native
@@ -117,13 +118,20 @@ def _sparse_epc_q_none_batched(calculator, q, freq, phon_vec_q,
             weights_batch = np.ascontiguousarray(weights_k_useful[start:stop][solve_indices])
             epc_batch = np.zeros((len(solve_indices), nbranches), dtype=np.float64, order='C')
             try:
+                # A given k can move within the filtered batch as q changes.
+                # Cache by index in the original useful-k table.
+                projected = () if projector is None else projector.args(
+                    start + solve_indices, phase_k_batch, phase_kpq_batch,
+                    wave_k_batch, wave_kpq, freq, phvec_wap,
+                    initial=enk_batch, final=ematch_batch)
                 eliashberg_spectrum_cal_EPC_helper_sparse_batch(
                     np.ascontiguousarray(freq), np.ascontiguousarray(calculator.atomic_mass),
                     phvec_wap, phase_k_batch, phase_kpq_batch, grad_cache,
                     wave_k_batch, wave_kpq, enk_batch, ematch_batch,
                     eig_k_batch, eig_kpq_batch, weights_batch, epc_batch,
                     calculator.phonon_frequency_cutoff, calculator.inv_smeark,
-                    calculator.efermi, gauss_type=calculator.gauss_type)
+                    calculator.efermi, *projected, gauss_type=calculator.gauss_type)
+                del projected
                 epc_q += np.sum(epc_batch, axis=0)
                 batch_used = True
             except NativeExtensionUnavailable:
@@ -208,6 +216,7 @@ class _PairingSpectrumMixin:
         """
 
         # get the number of included electrons
+        projection = DenseProjector(self)
         if not self.soc_switch:
             base_electron_count = len(np.array(self.bands_indices)[self.bands_indices < self.CBM_band_index]) * 2
             if self.has_unpair_electron:
@@ -353,10 +362,12 @@ class _PairingSpectrumMixin:
                                 delta_mkq = delta_mkq_all_bands[ispin, jbnd]
                                 weight_factor = delta_nk * delta_mkq * weight_k_ik
                                 wave_coe2 = wave_kpqs[ispin, jbnd] # shape: (norbs,)
+                                electronic = projection.pair(
+                                    self.grad_mat[ispin], phase_k, phase_kpq, wave_coe1, wave_coe2)
                                 tmp1 = np.outer(np.conj(wave_coe2), wave_coe1)
                                 for ibranch in valid_branch_indices:
                                     epc = self._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
-                                                                tmp1, self.grad_mat[ispin], phase_k, phase_kpq, dipole_correction=False)
+                                                                tmp1, self.grad_mat[ispin], phase_k, phase_kpq, dipole_correction=False, electronic=electronic)
                                     g2_tmp = (epc * np.conj(epc)).real
                                     epc_strengths[ispin, iq, ibranch] += g2_tmp * weight_factor
                 else:
@@ -372,10 +383,12 @@ class _PairingSpectrumMixin:
                             delta_mkq = delta_mkq_all_bands[jbnd]
                             weight_factor = delta_nk * delta_mkq * weight_k_ik
                             wave_coe2 = wave_kpqs[jbnd] # shape: (norbs,)
+                            electronic = projection.pair(
+                                self.grad_mat, phase_k, phase_kpq, wave_coe1, wave_coe2)
                             tmp1 = np.outer(np.conj(wave_coe2), wave_coe1)
                             for ibranch in valid_branch_indices:
                                 epc = self._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
-                                                            tmp1, self.grad_mat, phase_k, phase_kpq, dipole_correction=False)
+                                                            tmp1, self.grad_mat, phase_k, phase_kpq, dipole_correction=False, electronic=electronic)
                                 g2_tmp = (epc * np.conj(epc)).real
                                 epc_strengths[iq, ibranch] += g2_tmp * weight_factor
             if self.rank==0:
@@ -633,6 +646,8 @@ class _PairingSpectrumMixin:
                 # the scalar helper below remains numerically equivalent.
                 grad_cache = None
 
+        projector = (SparseProjector(self, self.grad_mat, cache=grad_cache)
+                     if grad_cache is not None else None)
         try:
             # Calculate one q at a time, but bound k+q electronic temporaries.
             for iq, q in enumerate(q_grid_local):
@@ -641,13 +656,13 @@ class _PairingSpectrumMixin:
                     k_grid_useful, enks_useful, wave_ks_useful,
                     weights_k_useful, phase_k_all,
                     kpq_energy_table=kpq_energy_table, grid2ir_idx=grid2ir_idx,
-                    batch_size=1024, grad_cache=grad_cache)
+                    batch_size=1024, grad_cache=grad_cache, projector=projector)
                 if self.rank == 0:
                     logger.step(iq + 1)
         finally:
             # SparseGradCache owns references to every CSR ndarray; dropping
             # the capsule invokes its destructor and releases native metadata.
-            grad_cache = None
+            projector = grad_cache = None
         # The formula divide by an extra w_qv, but we do not do it here, because it will be eliminated in the a2f calculation.
 
         # === Save epc_strengths for restart ===
@@ -772,10 +787,14 @@ class _PairingSpectrumMixin:
         phase_q_all = np.exp(QTcts.JTWOPI * (self.nbr_shift_of_cell_sc @ q_grid_local.T))
         if self.rank == 0:
             logger = time_logger(self.rank_size, 'lambda_cal_epc_sparse')
+        projector = SparseProjector(self, self.grad_mat)
+        initial_id = -1
         for send_rank in range(self.rank_size):
             eigen_vecs_recv, eigen_recv, k_grid_recv, weights_k_recv = self.comm.bcast(
                 (eigen_vecs_useful_local, enks_useful_local, k_grid_useful_local, weights_k_useful_local), root=send_rank)
             for ik, k in enumerate(k_grid_recv):
+                # ik restarts at zero on each sender.
+                initial_id += 1
                 # eig_k: shape (nbands, ); wave_k: shape (nbands, norbs)
                 eig_k, wave_k = eigen_recv[:, ik], eigen_vecs_recv[ik]
                 enk_match_table = np.abs(eig_k - self.efermi) < self.e_thr
@@ -794,12 +813,17 @@ class _PairingSpectrumMixin:
                     phvec_wap = phvec_waps_all[iq]
                     phase_kpq = phase_k * phase_q_all[:, iq] # shape: (ncells,)
                     epc_strengths_q = np.zeros(nbranches, dtype=float, order='C')
+                    projected = projector.args(
+                        initial_id, phase_k, phase_kpq, wave_k, wave_kpq, freq, phvec_wap,
+                        initial=enk_match_table, final=emkq_match_table)
                     eliashberg_spectrum_cal_EPC_helper_sparse(np.ascontiguousarray(freq), atomic_mass, phvec_wap,
                                                           np.ascontiguousarray(phase_k), np.ascontiguousarray(phase_kpq), self.grad_mat,
                                                           np.ascontiguousarray(wave_k), np.ascontiguousarray(wave_kpq),
                                                           np.ascontiguousarray(enk_match_table), np.ascontiguousarray(emkq_match_table),
                                                           np.ascontiguousarray(eig_k), np.ascontiguousarray(eig_kpq), epc_strengths_q,
-                                                          self.phonon_frequency_cutoff, self.inv_smeark, self.efermi, weights_k_recv[ik])
+                                                          self.phonon_frequency_cutoff, self.inv_smeark, self.efermi, weights_k_recv[ik],
+                                                          *projected)
+                    del projected
                     epc_strengths[iq] += epc_strengths_q
             if self.rank==0:
                 logger.step(send_rank+1)

@@ -48,6 +48,8 @@ Blocks
         **Block <advanced>:**
 
             :ref:`read_sparse_grad_mat <cal_read_sparse_grad_mat>`,
+            :ref:`k_batch_mem <cal_k_batch_mem>`,
+            :ref:`epc_cache_mem <cal_epc_cache_mem>`,
             :ref:`soc_switch <cal_soc_switch>`,
             :ref:`magnetic_type <cal_magnetic_type>`,
             :ref:`magnetic_tolerance <cal_magnetic_tolerance>`,
@@ -280,6 +282,50 @@ advanced block
     sparse counterparts. For legacy dense data, explicitly set this parameter
     to **False** and set ``epc.grad_mat_path`` to the dense file, typically
     ``./grad_mat.npy``.
+
+:ref:`Back to top <cal_title_keywords>`
+
+.. _cal_k_batch_mem:
+.. param-card:: k_batch_mem
+   :options: Positive integer (MiB)
+   :default: 256
+   :block: advanced
+
+    Per-rank budget for batching electronic wavefunctions in supported
+    calculations. The batch size depends on the orbital count. This setting
+    does not change the budget for retaining initial EPC projections.
+
+:ref:`Back to top <cal_title_keywords>`
+
+.. _cal_epc_cache_mem:
+.. param-card:: epc_cache_mem
+   :options: Non-negative integer (MiB)
+   :default: 256
+   :block: advanced
+
+    Per-rank budget for initial electron-phonon projections. Use zero to
+    disable preprojection and use the original contraction. This budget
+    is independent of :ref:`k_batch_mem <cal_k_batch_mem>`. For example,
+    to increase projection reuse without changing wavefunction batches:
+
+    .. code-block:: yaml
+
+        advanced:
+          k_batch_mem: 256
+          epc_cache_mem: 512
+
+    For filtered sparse calculations, half the budget is reserved for
+    cached states and half for projection temporaries. Two collinear spin
+    channels share the budget equally. A complex double precision state
+    uses 16 × (number of cells) × (number of orbitals) × (3 × number of
+    atoms) bytes. Fixed-k sparse paths instead check that all selected
+    projections and phased initial waves fit together. Dense calculations
+    use the cut cell list and include the wave and phase keys in sizing.
+
+    Both budgets apply per MPI rank. Allow additional memory for gradients,
+    electronic solvers, MPI and other arrays. If a projection does not fit,
+    the corresponding calculation can fall back to the original kernel.
+    See :ref:`EPC cache statistics <epc_cache_stats>` for diagnostics.
 
 :ref:`Back to top <cal_title_keywords>`
 

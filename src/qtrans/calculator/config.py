@@ -17,6 +17,7 @@ from qtrans.core.validators import validate_existed_dir
 from qtrans.core.validators import validate_gauss_type
 from qtrans.core.validators import validate_int
 from qtrans.core.validators import validate_int_list
+from qtrans.core.validators import validate_non_negative_int
 from qtrans.core.validators import validate_non_negative_num
 from qtrans.core.validators import validate_num
 from qtrans.core.validators import validate_num_list
@@ -109,6 +110,7 @@ class _ConfigMixin:
 
         self._set('read_sparse_grad_mat',   validate_bool,         'advanced', 5021)
         self._set('k_batch_mem',             validate_positive_int, 'advanced', 5033)
+        self._set('epc_cache_mem', validate_non_negative_int,      'advanced', 5034)
         self._set('soc_switch',             validate_bool,         'advanced', 5022)
         self._set('magnetic_tolerance',     validate_num,          'advanced', 5024)
         self._set('moment_similar_tolerence', validate_num,        'advanced', 5025)

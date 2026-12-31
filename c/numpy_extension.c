@@ -14,6 +14,7 @@ PyObject *eliashberg_spectrum_cal_EPC_helper_sparse_batch(PyObject *self, PyObje
 PyObject *eliashberg_spectrum_cal_EPC_helper_sparse_soc(PyObject *self, PyObject *args);
 
 PyObject *epc_elements_cal_helper_sparse(PyObject *self, PyObject *args);
+PyObject *epc_project_initial_sparse(PyObject *self, PyObject *args);
 
 PyObject *scattering_rate_cal_EPC_helper_sparse_soc(PyObject *self, PyObject *args);
 PyObject *scattering_rate_cal_EPC_helper_sparse(PyObject *self, PyObject *args);
@@ -38,6 +39,7 @@ static PyMethodDef functions[] = {
     {"eliashberg_spectrum_cal_EPC_helper_sparse_batch", (PyCFunction)eliashberg_spectrum_cal_EPC_helper_sparse_batch, METH_VARARGS, 0},
     {"eliashberg_spectrum_cal_EPC_helper_sparse_soc", (PyCFunction)eliashberg_spectrum_cal_EPC_helper_sparse_soc, METH_VARARGS, 0},
     {"epc_elements_cal_helper_sparse", (PyCFunction)epc_elements_cal_helper_sparse, METH_VARARGS, 0},
+    {"epc_project_initial_sparse", epc_project_initial_sparse, METH_VARARGS, 0},
     {"scattering_rate_cal_EPC_helper_sparse_soc", (PyCFunction)scattering_rate_cal_EPC_helper_sparse_soc, METH_VARARGS, 0},
     {"scattering_rate_cal_EPC_helper_sparse", (PyCFunction)scattering_rate_cal_EPC_helper_sparse, METH_VARARGS, 0},
     {"scattering_rate_cal_EPC_helper_sparse_batch", (PyCFunction)scattering_rate_cal_EPC_helper_sparse_batch, METH_VARARGS, 0},
@@ -64,5 +66,10 @@ PyMODINIT_FUNC PyInit__native(void)
 {
     Py_Initialize();
     import_array();
-    return PyModule_Create(&moduledef);
+    PyObject *module = PyModule_Create(&moduledef);
+    if (module && PyModule_AddIntConstant(module, "HAS_PROJECTED_AMPLITUDES", 1) < 0) {
+        Py_DECREF(module);
+        return NULL;
+    }
+    return module;
 }

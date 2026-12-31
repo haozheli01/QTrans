@@ -1,6 +1,7 @@
 """Scattering-rate breakdown calculation workflow."""
 
 from mpi4py import MPI
+from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
@@ -40,6 +41,7 @@ class _BreakdownMixin:
                 shape (2, nbranches, nbands, nks). None when ``self.mode_resolved`` is False.
         """
 
+        projection = DenseProjector(self)
         nbranches = int(3) * self.natoms
         nbands = len(band_indice)
         nks = len(k_grid)
@@ -93,12 +95,16 @@ class _BreakdownMixin:
                         tmp1_save = np.einsum('jm,in -> jimn', np.conj(wave_kpq), wave_k)
                     for iband in (np.where(enk_inside_table)[0]):
                         for jband in range(nbands):
+                            if not match_table[iband, jband].any():
+                                continue
+                            electronic = projection.pair(
+                                self.grad_mat, phase_k, phase_kpq, wave_k[iband], wave_kpq[jband])
                             tmp1 = tmp1_save[jband, iband]
                             for ibranch in range(nbranches):
                                 if match_table[iband, jband, ibranch]:
                                     epc = self._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
                                                                 tmp1, self.grad_mat, phase_k, phase_kpq,
-                                                                dipole_correction=False)
+                                                                dipole_correction=False, electronic=electronic)
                                     if apply_correction_for_this_q:
                                         epc = epc + epc_corr[iband, jband, ibranch]
                                     delta_f1 = w0gauss((eig_k[iband] - eig_kpq[jband] + freq[ibranch]) * self.inv_smearq) * self.inv_smearq
@@ -171,6 +177,7 @@ class _BreakdownMixin:
         if self.rank == 0:
             logger = time_logger(total_cycles=self.rank_size, routine_name='scattering_rate_cal_epc_fbd_sparse')
 
+        projector = SparseProjector(self, self.grad_mat)
         ik_all = -1
         for send_rank in range(self.rank_size):
             eigen_vecs_recv, eigen_recv = self.comm.bcast((eigen_vecs, eigen), root=send_rank)
@@ -189,7 +196,7 @@ class _BreakdownMixin:
                     wave_kpq = wave_kpq[0, band_indice, :]
                     freq = freq_grid[iq]
                     match_table = self._get_match_table(eig_k, eig_kpq, freq)
-                    if not match_table.any():
+                    if not np.any(match_table, where=enk_inside_table[:, None, None]):
                         continue
                     phvec_wap = q_phases[iq]       # (nbranches, natoms, 3), reused across all k
                     bose_qvs = q_bose_weights[iq]  # (nbranches,)
@@ -201,6 +208,10 @@ class _BreakdownMixin:
                         epc_corr = np.zeros((nbands, nbands, nbranches), dtype=complex)
                     breakdown_rate_k = np.zeros((2, nbands), dtype=float, order='C')
                     breakdown_rate_mode_k = np.zeros((2, nbranches, nbands), dtype=float, order='C') if self.mode_resolved else None
+                    # ik is local to the sending rank. ik_all uniquely identifies the initial waves.
+                    projected = projector.args(ik_all, phase_k, phase_kpq, wave_k, wave_kpq,
+                                               freq, phvec_wap, initial=enk_inside_table,
+                                               matches=match_table)
                     breakdown_rate_cal_EPC_helper_sparse(np.ascontiguousarray(freq), np.ascontiguousarray(self.atomic_mass),
                                                         np.ascontiguousarray(phvec_wap),
                                                         np.ascontiguousarray(phase_k), np.ascontiguousarray(phase_kpq),
@@ -211,7 +222,8 @@ class _BreakdownMixin:
                                                         np.ascontiguousarray(bose_qvs),
                                                         np.ascontiguousarray(epc_corr), breakdown_rate_k,
                                                         breakdown_rate_mode_k,
-                                                        self.inv_smearq, weights_q_local[iq])
+                                                        self.inv_smearq, weights_q_local[iq], *projected)
+                    del projected
                     rate_all[:, :, ik_all] += breakdown_rate_k
                     if self.mode_resolved:
                         rate_mode[:, :, :, ik_all] += breakdown_rate_mode_k

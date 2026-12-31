@@ -1,8 +1,13 @@
 """Mechanically extracted QTrans methods."""
 
+from qtrans.extensions.native import has_epc_projection
 from qtrans.core.timing import timed
+from qtrans.core.epc_cache import cache_mib, cache_stats
+from qtrans.calculator.epc_projection import DenseProjector
 from qtrans.core.constants import QTcts
-from qtrans.extensions import epc_elements_cal_helper_sparse
+from qtrans.extensions import (
+    epc_elements_cal_helper_sparse, epc_project_initial_sparse, prepare_sparse_grad_cache,
+)
 import numpy as np
 
 
@@ -11,13 +16,16 @@ class _EPCMixin:
                          wqv:float, phvec_wap:np.ndarray,
                          tmp1:np.ndarray, grad_mat:np.ndarray,
                          phase_k:np.ndarray, phase_kpq:np.ndarray,
-                         dipole_correction:bool):
+                         dipole_correction:bool, electronic=None):
         factor = 1.0 / np.sqrt(2.0 * self.atomic_mass * wqv) # shape: (natoms, )
-        tmp2 = np.einsum('ij,mn -> mnij', factor[:,None]*phvec_wap, tmp1)
-        epc = 0.0
-        for i_m, m in enumerate(self.cell_cut_list): # ncells
-            for i_n, n in enumerate(self.cell_cut_list): # ncells 
-                epc += np.conj(phase_kpq[m])*phase_k[n]*np.einsum('mnij,mnij', tmp2, grad_mat[i_m,i_n])
+        if electronic is not None:
+            epc = np.sum(electronic * factor[:, None] * phvec_wap)
+        else:
+            tmp2 = np.einsum('ij,mn -> mnij', factor[:,None]*phvec_wap, tmp1)
+            epc = 0.0
+            for i_m, m in enumerate(self.cell_cut_list): # ncells
+                for i_n, n in enumerate(self.cell_cut_list): # ncells
+                    epc += np.conj(phase_kpq[m])*phase_k[n]*np.einsum('mnij,mnij', tmp2, grad_mat[i_m,i_n])
         if dipole_correction or self.quadrupole_correction:
             if self.system_2D:
                 epc_corr = self._get_LR_correction_2D(tmp1, k_cart, q_cart, factor, phvec_wap)
@@ -28,8 +36,46 @@ class _EPCMixin:
         epc = epc + epc_corr
         return epc
 
+    def _epc_path_capacity(self, spins):
+        # All spin projections stay resident alongside one phased input at a time.
+        size = 16 * len(self.nbr_shift_of_cell_sc) * self.norbs * (1 + spins * 3 * self.natoms)
+        return cache_mib(self) * 1024**2 // size if size else 0
+
+    def _prepare_epc_path(self, q_path, nbands_ini, is_sparse):
+        """Keep q-dependent phonons and validated CSR pointers local to one path/grid."""
+        freq, vectors = self._phonon_cal(q_path)
+        collinear = self.spinor_mode == 'collinear'
+        spins = 2 if collinear else 1
+        caches = (None,) * spins
+        # SparseGradCache accepts real gradients only. Leave complex spinors on their existing path.
+        if is_sparse and self.spinor_mode != 'nc' and has_epc_projection():
+            # Budget the phased initial waves and all spin projections per MPI rank.
+            # Keep the original pair kernel for unusually large band/cell selections.
+            if nbands_ini <= self._epc_path_capacity(spins):
+                gradients = self.grad_mat if collinear else (self.grad_mat,)
+                caches = tuple(prepare_sparse_grad_cache(g) for g in gradients)
+        return freq, vectors, caches
+
+    def _project_epc_initial(self, cache, phase, waves):
+        if cache is None:
+            return None
+        initial = np.ascontiguousarray(phase[None, :, None] * waves[:, None, :],
+                                       dtype=np.complex128)
+        return epc_project_initial_sparse(cache, initial, self.natoms)
+
+    @staticmethod
+    def _project_epc_final(projected, phase, waves, phonons, factors):
+        # Use the full Cartesian k+q phase, including reciprocal translations.
+        # Axis-wise projection is deliberately deferred: its limited extra gain
+        # on small local q batches does not justify grouping and sorting here.
+        orbital = np.einsum('i,nims->nms', phase.conj(), projected)
+        electronic = waves.conj() @ orbital
+        # Each atom/direction amplitude is shared by every phonon branch.
+        modes = (phonons * factors[:, :, None]).reshape(len(factors), -1)
+        return electronic @ modes.T
+
     @timed("EPC")
-    def epc_cal_path(self, k_fix:np.ndarray, q_path:np.ndarray, bands_indices_ini:np.ndarray, bands_indices_fin:np.ndarray, do_symm:bool=True, is_sparse:bool=False):
+    def epc_cal_path(self, k_fix:np.ndarray, q_path:np.ndarray, bands_indices_ini:np.ndarray, bands_indices_fin:np.ndarray, do_symm:bool=True, is_sparse:bool=False, *, _prepared=None):
         """
         Calculate electron-phonon coupling along a q-path for a fixed initial k point.
 
@@ -52,8 +98,9 @@ class _EPCMixin:
         nqs = len(q_path)
         nbranches = int(3) * self.natoms
 
-        # calculate the phonon spectrum
-        freq_grid, phon_vecs = self._phonon_cal(q_path)
+        if _prepared is None:
+            _prepared = self._prepare_epc_path(q_path, nbands_ini, is_sparse)
+        freq_grid, phon_vecs, caches = _prepared
         phon_vecs = phon_vecs.reshape(-1, nbranches, self.natoms, 3)
         # Phonopy uses fractional q; the configured cutoff uses Cartesian units.
         q_path = self._frac2car(q_path)
@@ -65,9 +112,25 @@ class _EPCMixin:
         epc_all:np.ndarray = None
         eig_k, wave_k = self._elec_cal_torch(k_fix)
         phase_k = np.exp(QTcts.JTWOPI*np.sum(self.nbr_shift_of_cell_sc*k_fix[None,:], axis=-1)) # shape: (ncells, )
+        dense = None if is_sparse else DenseProjector(self)
+        if is_sparse:
+            stats = cache_stats(self)
+            if caches[0] is None:
+                if self.spinor_mode == 'nc' or not has_epc_projection():
+                    stats.unsupported_fallbacks += 1
+                else:
+                    stats.budget_fallbacks += 1
+            else:
+                # Fixed-k paths project all selected bands once, outside the q loop.
+                count = nbands_ini * len(caches)
+                size = 16 * len(phase_k) * self.norbs * nbranches
+                stats.path_builds += count
+                stats.observe(count, size, self._epc_path_capacity(len(caches)) * len(caches))
         if self.spinor_mode == 'collinear':
             eig_k = np.stack((eig_k[bands_indices_ini, 0], eig_k[bands_indices_ini+self.norbs, 0]), axis=0)
             wave_k = np.stack((wave_k[0, bands_indices_ini], wave_k[0, bands_indices_ini+self.norbs]), axis=0) # shape: (2, nbands_ini, norbs)
+            projected = [self._project_epc_initial(cache, phase_k, wave)
+                         for cache, wave in zip(caches, wave_k)]
             epc_all = np.zeros((2, nqs, nbands_ini, nbands_fin, nbranches))
             for iq, q in enumerate(q_path):
                 apply_correction_for_this_q = apply_correction_for_qs[iq]
@@ -80,10 +143,11 @@ class _EPCMixin:
                 for ispin in range(2):
                     epc_all[ispin, iq] = self._epc_norm_cal_kq(k_fix, q, eig_k[ispin], wave_k[ispin], eig_kpq[ispin], wave_kpq[ispin], freq, eigen_vec_phon,
                                                             apply_correction_for_this_q, self.grad_mat[ispin],
-                                                            phase_k, do_symm, is_sparse)
+                                                            phase_k, do_symm, is_sparse, projected[ispin], dense)
         else:
             eig_k = eig_k[bands_indices_ini, 0]
             wave_k = wave_k[0, bands_indices_ini] # shape: (nbands_ini, norbs)
+            projected = self._project_epc_initial(caches[0], phase_k, wave_k)
             epc_all = np.zeros((nqs, nbands_ini, nbands_fin, nbranches))
             for iq, q in enumerate(q_path):
                 apply_correction_for_this_q = apply_correction_for_qs[iq]
@@ -95,7 +159,7 @@ class _EPCMixin:
                 eigen_vec_phon = phon_vecs[iq] # shape (nbranches, natoms, 3)
                 epc_all[iq] = self._epc_norm_cal_kq(k_fix, q, eig_k, wave_k, eig_kpq, wave_kpq, freq, eigen_vec_phon,
                                                apply_correction_for_this_q, self.grad_mat,
-                                               phase_k, do_symm, is_sparse)
+                                               phase_k, do_symm, is_sparse, projected, dense)
         return epc_all
 
     def _epc_norm_cal_kq(self, k_cart, q_cart,
@@ -105,7 +169,7 @@ class _EPCMixin:
                     dipole_correction:bool, grad_mat:np.ndarray,
                     phase_k:np.ndarray=None,
                     do_symm:bool=True,
-                    is_sparse:bool=False):
+                    is_sparse:bool=False, projected=None, dense=None):
         """
         Calculate absolute electron-phonon coupling matrix elements for one fixed (k, q) pair.
 
@@ -126,7 +190,8 @@ class _EPCMixin:
             phase_k (np.ndarray or None): Precomputed electronic phase at k, shape (ncells,).
                 If None, it is computed inside the function.
             do_symm (bool): If True, average EPC values over degenerate electronic states.
-            is_sparse (bool): If True, call the sparse C helper; otherwise use the dense Python path.
+            is_sparse (bool): Use the sparse gradient representation.
+            projected: Optional initial projection (band, cell, orbital, displacement).
 
         Returns:
             np.ndarray: Absolute EPC values in Hartree, shape
@@ -147,12 +212,17 @@ class _EPCMixin:
         # phon_vec_with_atomic_phase for short
         phon_vec_wap = atomic_phase[None, :, None] * phon_vec # shape (nbranches, natoms, 3)
         if is_sparse:
-            ph_prefac = np.ascontiguousarray(1.0 / np.sqrt(2.0 * self.atomic_mass[None,:] * freq[:,None])) # shape (nbranches, natoms)
-            # Zero out the prefactor for branches below the frequency cutoff so that
-            # any small-frequency (acoustic-Gamma-like) contribution is excluded from g.
-            # This mirrors the April-version behaviour in _epc_norm_cal_kq.
-            mask = np.where(freq < self.phonon_frequency_cutoff)
-            ph_prefac[mask] = 0.0
+            ph_prefac = np.zeros((nbranches, self.natoms), dtype=float)
+            active = ~(freq < self.phonon_frequency_cutoff)
+            ph_prefac[active] = 1.0 / np.sqrt(2.0 * self.atomic_mass[None, :] * freq[active, None])
+            amplitudes = None
+            if projected is not None:
+                cache_stats(self).path_uses += nbands_ini
+                amplitudes = self._project_epc_final(projected, phase_kpq, wave_kpq,
+                                                     phon_vec_wap, ph_prefac)
+                if not (dipole_correction or self.quadrupole_correction):
+                    epcs_kq = np.abs(amplitudes)
+                    return self._epc_symmetrize(epcs_kq, freq) if do_symm else epcs_kq
             phon_vec_wap = np.ascontiguousarray(phon_vec_wap)
             phase_k = np.ascontiguousarray(phase_k)
             phase_kpq = np.ascontiguousarray(phase_kpq)
@@ -169,6 +239,10 @@ class _EPCMixin:
                                 epc_corr[ibranch] = self._get_LR_correction_2D(wave_coeff, k_cart, q_cart, ph_prefac[ibranch], phon_vec_wap[ibranch])
                             else:
                                 epc_corr[ibranch] = self._get_LR_correction_3D(wave_coeff, k_cart, q_cart, ph_prefac[ibranch], phon_vec_wap[ibranch], order=self.LRC_taylor_order)
+                    if amplitudes is not None:
+                        # Preserve interference with the complex long-range correction.
+                        epcs_kq[iband, jband] = np.abs(amplitudes[iband, jband] + epc_corr)
+                        continue
                     g_abs = np.zeros((nbranches, ), dtype=float, order='C')
                     epc_elements_cal_helper_sparse(ph_prefac, phon_vec_wap,
                                                     phase_k, phase_kpq, grad_mat,
@@ -177,10 +251,12 @@ class _EPCMixin:
         else:
             for iband in range(nbands_ini):
                 for jband in range(nbands_fin):
+                    electronic = (dense.pair(grad_mat, phase_k, phase_kpq, wave_k[iband], wave_kpq[jband])
+                                  if dense is not None else None)
                     tmp1 = np.einsum('m,n -> mn', np.conj(wave_kpq[jband]), wave_k[iband])
                     for ibranch in range(nbranches):
                         if freq[ibranch] > self.phonon_frequency_cutoff:
-                            epc = self._epc_cal_element(k_cart, q_cart, freq[ibranch], phon_vec_wap[ibranch], tmp1, grad_mat, phase_k, phase_kpq, dipole_correction)
+                            epc = self._epc_cal_element(k_cart, q_cart, freq[ibranch], phon_vec_wap[ibranch], tmp1, grad_mat, phase_k, phase_kpq, dipole_correction, electronic=electronic)
                         else:
                             epc = 0.0
                         epcs_kq[iband, jband, ibranch] = np.abs(epc)

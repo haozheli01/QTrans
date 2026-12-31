@@ -1,6 +1,7 @@
 """Mechanically extracted QTrans methods."""
 
 from mpi4py import MPI
+from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
 from qtrans.extensions import scattering_rate_cal_EPC_helper_sparse
@@ -55,6 +56,7 @@ class _ScatteringMixin:
             shape (nbands, nks_local, nbranches).
         """
 
+        projection = DenseProjector(self)
         nbranches = self._get_nbranches()
         nbands = len(band_indice)
         nks = len(k_grid)
@@ -146,13 +148,17 @@ class _ScatteringMixin:
                         tmp1_save = np.einsum('jm,in -> jimn', np.conj(wave_kpq), wave_k)
                     for iband in enk_indices:
                         for jband in emkpq_indices:
+                            if not match_table[iband, jband].any():
+                                continue
+                            electronic = projection.pair(
+                                self.grad_mat, phase_k, phase_kpq, wave_k[iband], wave_kpq[jband])
                             tmp1 = tmp1_save[jband, iband]
                             trans_temp = 0
                             for ibranch in range(nbranches):
                                 if match_table[iband, jband, ibranch]:
                                     epc = self._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
                                                                 tmp1, self.grad_mat, phase_k, phase_kpq,
-                                                                dipole_correction=False)
+                                                                dipole_correction=False, electronic=electronic)
                                     if apply_correction_for_this_q:
                                         epc = epc + epc_corr[iband, jband, ibranch]
                                         g2_tmp = np.abs(epc) * np.abs(epc)
@@ -279,6 +285,8 @@ class _ScatteringMixin:
         # Pre-allocate output arrays for C helper (reused each (k,q) iteration)
         scatt_rate_k = np.zeros((nbands,), dtype=float, order='C')
         scatt_rate_k_resolved = np.zeros((nbands, nbranches), dtype=float, order='C') if mode_resolved else None
+        # The SOC kernel reads complex gradients, outside the real CSR projector.
+        projector = SparseProjector(self, self.grad_mat, complex_data=self.spinor_mode == 'nc')
 
         ik_all = -1
         for send_rank in range(self.rank_size):
@@ -343,6 +351,9 @@ class _ScatteringMixin:
                     if mode_resolved:
                         scatt_rate_k_resolved[:] = 0.0
                     trans_local_temp = []
+                    projected = projector.args(
+                        ik_all, phase_k, phase_kpq, wave_k, wave_kpq, freq, phvec_wap,
+                        initial=enk_inside_table, final=emkpq_inside_table, matches=match_table)
                     if self.spinor_mode == 'nc':
                         scattering_rate_cal_EPC_helper_sparse_soc(freq, atomic_mass, phvec_wap,
                                                             phase_k, phase_kpq, self.grad_mat,
@@ -351,7 +362,7 @@ class _ScatteringMixin:
                                                             eig_k, eig_kpq, bose_qvs, fermi_kpqs,
                                                             epc_corr, scatt_rate_k,
                                                             trans_local_temp, fermi_ks,
-                                                            self.inv_smearq, weights_q_local[iq], int(is_rmp), int(is_ibte))
+                                                            self.inv_smearq, weights_q_local[iq], int(is_rmp), int(is_ibte), *projected)
                     else:
                         scattering_rate_cal_EPC_helper_sparse(freq, atomic_mass, phvec_wap,
                                                             phase_k, phase_kpq, self.grad_mat,
@@ -360,7 +371,9 @@ class _ScatteringMixin:
                                                             eig_k, eig_kpq, bose_qvs, fermi_kpqs,
                                                             epc_corr, scatt_rate_k, scatt_rate_k_resolved,
                                                             trans_local_temp, fermi_ks,
-                                                            self.inv_smearq, weights_q_local[iq], int(is_rmp), int(is_ibte))
+                                                            self.inv_smearq, weights_q_local[iq], int(is_rmp), int(is_ibte),
+                                                            *projected)
+                    del projected
                     rate_all[:, ik_all] += scatt_rate_k
                     if mode_resolved:
                         rate_all_resolved[:, ik_all, :] += scatt_rate_k_resolved
@@ -425,6 +438,7 @@ class _ScatteringMixin:
             (2, nbands, nks_local, nbranches).
         """
 
+        projection = DenseProjector(self)
         nbranches = self._get_nbranches()
         nbands = len(band_indice)
         nks = len(k_grid)
@@ -519,13 +533,17 @@ class _ScatteringMixin:
                             tmp1_save = np.einsum('jm,in -> jimn', np.conj(wave_kpq[ispin]), wave_k[ispin])
                         for iband in ibands_inside_by_spin[ispin]:
                             for jband in jbands_inside_by_spin[ispin]:
+                                if not match_table[iband, jband].any():
+                                    continue
+                                electronic = projection.pair(
+                                    self.grad_mat[ispin], phase_k, phase_kpq, wave_k[ispin][iband], wave_kpq[ispin][jband])
                                 tmp1 = tmp1_save[jband, iband]
                                 trans_temp = 0
                                 # calculate epc
                                 for ibranch in range(nbranches):
                                     if match_table[iband, jband, ibranch]:
                                         epc = self._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
-                                                        tmp1, self.grad_mat[ispin], phase_k, phase_kpq, dipole_correction=False)
+                                                        tmp1, self.grad_mat[ispin], phase_k, phase_kpq, dipole_correction=False, electronic=electronic)
                                         if apply_correction_for_this_q:
                                             epc = epc + epc_corr[iband, jband, ibranch]
                                             g2_tmp = np.abs(epc) * np.abs(epc)
@@ -868,6 +886,7 @@ class _ScatteringMixin:
         atomic_phases_all = np.exp(QTcts.JTWOPI * (self.graph_data.pos @ q_grid_local.T))
         phvec_waps_all = [np.ascontiguousarray(atomic_phases_all[:, iq][None, :, None] * phon_vecs[iq]) for iq in range(len(q_grid_local))]
         bose_grid = [np.ascontiguousarray(bose_weight(freq_grid[iq], self.temperature)) for iq in range(len(q_grid_local))]
+        projectors = SparseProjector.for_spins(self)
 
         ik_all = -1
         for send_rank in range(self.rank_size):
@@ -946,7 +965,11 @@ class _ScatteringMixin:
                                                             np.ascontiguousarray(bose_qvs), np.ascontiguousarray(fermi_kpqs),
                                                             np.ascontiguousarray(epc_corr), scatt_rate_k, scatt_rate_k_resolved,
                                                             trans_local_temp, np.ascontiguousarray(fermi_ks),
-                                                            self.inv_smearq, weights_q_local[iq], int(is_rmp), int(is_ibte))
+                                                            self.inv_smearq, weights_q_local[iq], int(is_rmp), int(is_ibte),
+                                                            *projectors[ispin].args(
+                                                                ik_all, phase_k, phase_kpq, wave_k[ispin], wave_kpq[ispin],
+                                                                freq, phvec_wap, initial=enk_inside_table[ispin],
+                                                                final=emkpq_inside_table[ispin], matches=match_table))
                         if is_ibte:
                             trans_local_temp = [(ik_all, ikpq_ibz, ikpq_fbz, *item) for item in trans_local_temp]
                             trans_local[ispin].extend(trans_local_temp)

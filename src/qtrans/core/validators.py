@@ -27,6 +27,13 @@ def validate_gauss_type(value, name, needs_occupations=False):
     return value
 
 
+def validate_non_negative_int(value, name):
+    validate_int(value, name)
+    if value < 0:
+        raise ValueError(f"{name} must be a non-negative integer, but got {value!r}")
+    return value
+
+
 def validate_positive_int(value, name):
     _check_type(value, int, name)
     if value <= 0:

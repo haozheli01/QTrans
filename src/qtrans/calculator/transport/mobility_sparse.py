@@ -4,6 +4,7 @@ This module is called only by the conductivity/mobility sparse guard in
 ``scattering.py``.  Other transport physics keeps its established path.
 """
 
+from qtrans.calculator.epc_projection import SparseProjector
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
 from qtrans.extensions import prepare_sparse_grad_cache
@@ -202,6 +203,7 @@ def scattering_rate_sparse_none_batched(calculator, k_grid, q_grid,
     logger = (time_logger(nq, 'scattering_rate_cal_epc_sparse')
               if calculator.rank == 0 and nq else None)
     cache = prepare_sparse_grad_cache(calculator.grad_mat)
+    projector = SparseProjector(calculator, calculator.grad_mat, cache=cache)
     qblocks = (nq + _Q_PHASE_BLOCK_SIZE - 1) // _Q_PHASE_BLOCK_SIZE
     try:
         for qblock in range(qblocks):
@@ -297,6 +299,11 @@ def scattering_rate_sparse_none_batched(calculator, k_grid, q_grid,
                     trans_batch = (
                         np.zeros((len(selected), nbands, nbands), dtype=np.float64)
                         if is_ibte else None)
+                    # Use global k indices after both filters. Row numbers within
+                    # this q-dependent batch do not identify the initial states.
+                    projected = projector.args(
+                        ik_active[selected], phase_in, phase_out, wave_in, wave_kpq,
+                        freq, phvec, initial=mask_in, final=mask_kpq, matches=matches)
                     scattering_rate_cal_EPC_helper_sparse_batch(
                         freq, mass, phvec, phase_in, phase_out, cache,
                         wave_in, wave_kpq, mask_in, mask_kpq, matches,
@@ -310,7 +317,8 @@ def scattering_rate_sparse_none_batched(calculator, k_grid, q_grid,
                             eig_in - calculator.efermi,
                             calculator.temperature)),
                         calculator.inv_smearq, float(weight_local[iq]),
-                        int(is_rmp), int(is_ibte))
+                        int(is_rmp), int(is_ibte), *projected)
+                    del projected
                     for row, index in enumerate(selected):
                         ik = int(ik_active[index])
                         rate_all[:, ik] += rate_batch[row]
@@ -328,7 +336,7 @@ def scattering_rate_sparse_none_batched(calculator, k_grid, q_grid,
                 if logger is not None:
                     logger.step(iq + 1)
     finally:
-        del cache
+        del projector, cache
 
     rate_all *= QTcts.TWOPI
     allreduce_array_in_place_chunks(rate_all, calculator.comm)

@@ -259,3 +259,33 @@ Caught errors can produce a partial report with ``status`` set to
 ``failed``. Check ``reporting_ranks`` for the number of processes included.
 Startup errors can occur before an output directory is available. In that
 case, consult the log. Abrupt termination may prevent any final report.
+
+.. _epc_cache_stats:
+
+EPC cache statistics
+--------------------
+
+For workflows using initial EPC projection, rank 0 prints
+``EPC PROJECTION CACHE`` and writes an ``epc_cache`` object in the timing
+JSON file. Counters cover one run. They are collected during the existing
+timing exchange. See :ref:`epc_cache_mem <cal_epc_cache_mem>` for sizing.
+
+* ``hits`` counts reuse of a stored initial state. Each ``misses`` event
+  builds one state, including the first use. The global ``hit_rate`` is
+  total hits divided by total lookups across ranks, or null for no lookups.
+  Dense lookups are per band pair. Filtered sparse lookups are per active
+  initial state in a k–q batch, shared by the selected final bands.
+* ``uncached`` counts builds that could not be retained in a full batch
+  cache. ``evictions`` counts entries displaced to insert another state.
+  ``budget_fallbacks`` and ``unsupported_fallbacks`` count calls that bypassed
+  projection, including an explicit zero budget or unavailable extension.
+  Fallback calls do not enter the hit rate.
+* A fixed-k sparse path builds selected states directly and reuses them
+  across q. ``path_builds`` counts the states and ``path_uses`` counts
+  state–q uses, excluding skipped near-Gamma points. These operations
+  do not perform dictionary lookups.
+* ``budget_mib`` is the configured per-rank budget. ``peak_states``,
+  ``peak_bytes``, ``state_bytes`` and ``capacity`` are rank maxima for
+  resident state count, projection payload bytes, bytes per state and
+  estimated state capacity, respectively. Payload excludes keys, temporary
+  arrays and solver memory. ``reporting_ranks`` counts ranks with counters.

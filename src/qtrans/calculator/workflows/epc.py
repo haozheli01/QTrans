@@ -1,7 +1,7 @@
 """Electron-phonon coupling calculation and plotting workflows."""
 
 from qtrans.core.constants import QTcts
-from qtrans.parallel.mpi import gather_to_rank_root
+from qtrans.parallel.mpi import gather_to_rank_root, local_stage
 import numpy as np
 import os
 
@@ -108,12 +108,19 @@ class _EPCPlotMixin:
         is_sparse = self.read_sparse_grad_mat
         print_every = max(1, nks // 20)
 
+        # q_local is unchanged across initial k points. Only the electronic
+        # projection depends on the current initial state.
+        with local_stage(self.comm, "EPC phonon and sparse gradient preparation"):
+            prepared = self._prepare_epc_path(q_local, nbands_ini, is_sparse) if nq_local else None
+        local_freq = prepared[0] if nq_local else np.empty((0, nbranches))
+        frequencies = gather_to_rank_root(local_freq, self.comm)
+
         for ik in range(nks):
             if nq_local > 0:
                 epc_local = self.epc_cal_path(k_ibz[ik], q_local,
                                 self.dispersion_select_index[0],
                                 self.dispersion_select_index[1],
-                                do_symm=True, is_sparse=is_sparse)
+                                do_symm=True, is_sparse=is_sparse, _prepared=prepared)
                 # epc_local shape:
                 #   none/nc:   (nq_local, nb_ini, nb_fin, nbranches)
                 #   collinear: (2, nq_local, nb_ini, nb_fin, nbranches)
@@ -137,11 +144,10 @@ class _EPCPlotMixin:
 
         if self.rank == 0:
             # Phonon frequencies on FBZ q grid
-            freq_grid, _ = self._phonon_cal(q_fbz)  # (nqs_FBZ, nbranches)
+            freq_grid = np.concatenate(frequencies, axis=0)
 
             # Frequency cutoff: branches with freq < phonon_frequency_cutoff are
-            # already zeroed inside epc_cal_path (see e.g. l.2534 sparse,
-            # l.2562 dense). Save the cutoff so downstream code knows the
+            # already zeroed inside epc_cal_path. Save the cutoff to record the
             # threshold; the filtered (q, branch) positions can be re-derived
             # from frequency < phonon_frequency_cutoff_Ha.
             n_filtered = int(np.sum(freq_grid < self.phonon_frequency_cutoff))
