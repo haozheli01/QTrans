@@ -64,6 +64,7 @@
 <li class="toctree-l2"><a class="reference internal" href="#data-passed-to-calculation">Data passed to calculation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#calculation">Calculation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#reading-the-timing-report">Reading the timing report</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#epc-cache-statistics">EPC cache statistics</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="tutorials.html">Tutorials</a></li>
@@ -350,6 +351,34 @@ equal the cumulative time.</p>
 <code class="docutils literal notranslate"><span class="pre">failed</span></code>. Check <code class="docutils literal notranslate"><span class="pre">reporting_ranks</span></code> for the number of processes included.
 Startup errors can occur before an output directory is available. In that
 case, consult the log. Abrupt termination may prevent any final report.</p>
+</section>
+<section id="epc-cache-statistics">
+<span id="epc-cache-stats"></span><h2>EPC cache statistics<a class="headerlink" href="#epc-cache-statistics" title="Link to this heading"></a></h2>
+<p>For workflows using initial EPC projection, rank 0 prints
+<code class="docutils literal notranslate"><span class="pre">EPC</span> <span class="pre">PROJECTION</span> <span class="pre">CACHE</span></code> and writes an <code class="docutils literal notranslate"><span class="pre">epc_cache</span></code> object in the timing
+JSON file. Counters cover one run. They are collected during the existing
+timing exchange. See <a class="reference internal" href="keywords/calculator.html#cal-epc-cache-mem"><span class="std std-ref">epc_cache_mem</span></a> for sizing.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">hits</span></code> counts reuse of a stored initial state. Each <code class="docutils literal notranslate"><span class="pre">misses</span></code> event
+builds one state, including the first use. The global <code class="docutils literal notranslate"><span class="pre">hit_rate</span></code> is
+total hits divided by total lookups across ranks, or null for no lookups.
+Dense lookups are per band pair. Filtered sparse lookups are per active
+initial state in a k–q batch, shared by the selected final bands.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">uncached</span></code> counts builds that could not be retained in a full batch
+cache. <code class="docutils literal notranslate"><span class="pre">evictions</span></code> counts entries displaced to insert another state.
+<code class="docutils literal notranslate"><span class="pre">budget_fallbacks</span></code> and <code class="docutils literal notranslate"><span class="pre">unsupported_fallbacks</span></code> count calls that bypassed
+projection, including an explicit zero budget or unavailable extension.
+Fallback calls do not enter the hit rate.</p></li>
+<li><p>A fixed-k sparse path builds selected states directly and reuses them
+across q. <code class="docutils literal notranslate"><span class="pre">path_builds</span></code> counts the states and <code class="docutils literal notranslate"><span class="pre">path_uses</span></code> counts
+state–q uses, excluding skipped near-Gamma points. These operations
+do not perform dictionary lookups.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">budget_mib</span></code> is the configured per-rank budget. <code class="docutils literal notranslate"><span class="pre">peak_states</span></code>,
+<code class="docutils literal notranslate"><span class="pre">peak_bytes</span></code>, <code class="docutils literal notranslate"><span class="pre">state_bytes</span></code> and <code class="docutils literal notranslate"><span class="pre">capacity</span></code> are rank maxima for
+resident state count, projection payload bytes, bytes per state and
+estimated state capacity, respectively. Payload excludes keys, temporary
+arrays and solver memory. <code class="docutils literal notranslate"><span class="pre">reporting_ranks</span></code> counts ranks with counters.</p></li>
+</ul>
 </section>
 </section>
 
