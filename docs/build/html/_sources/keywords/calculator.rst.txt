@@ -48,6 +48,7 @@ Blocks
         **Block <advanced>:**
 
             :ref:`read_sparse_grad_mat <cal_read_sparse_grad_mat>`,
+            :ref:`electron_solver <cal_electron_solver>`,
             :ref:`k_batch_mem <cal_k_batch_mem>`,
             :ref:`epc_cache_mem <cal_epc_cache_mem>`,
             :ref:`soc_switch <cal_soc_switch>`,
@@ -285,6 +286,38 @@ advanced block
 
 :ref:`Back to top <cal_title_keywords>`
 
+.. _cal_electron_solver:
+.. param-card:: electron_solver
+   :options: 'auto' | 'legacy'
+   :default: 'auto'
+   :block: advanced
+
+    Controls electronic energies and wavefunctions across calculator modes.
+    With **auto**, nonmagnetic calculations without SOC use small batches
+    of k points and share Fourier phases between the Hamiltonian and overlap.
+    Large sparse real-space matrices may be stored in CSR form. Only exact
+    zeros are omitted. The solver retains the full orbital basis even when
+    a calculation requests only a few bands.
+
+    The solver uses a generalized Hermitian eigensolver for symmetric
+    real-space data and preserves the original transformation for asymmetric
+    inputs. Energy-only requests skip eigenvector output. For wavefunctions,
+    a gap of at most 1e-5 eV adjacent to a requested band triggers the
+    original solver at that k point. This protects band-resolved quantities
+    against changes of basis within a nearly degenerate subspace.
+
+    Select **legacy** to reproduce the original per-point assembly and
+    full-spectrum Torch solver. Collinear and spinor calculations retain
+    this path automatically. Numerical results from different solvers can
+    differ by roundoff or by arbitrary eigenvector phases.
+
+    .. code-block:: yaml
+
+        advanced:
+          electron_solver: auto
+
+:ref:`Back to top <cal_title_keywords>`
+
 .. _cal_k_batch_mem:
 .. param-card:: k_batch_mem
    :options: Positive integer (MiB)
@@ -292,8 +325,11 @@ advanced block
    :block: advanced
 
     Per-rank budget for batching electronic wavefunctions in supported
-    calculations. The batch size depends on the orbital count. This setting
-    does not change the budget for retaining initial EPC projections.
+    calculations. The orbital count sets the batch size. The automatic
+    solver also uses this value to size its internal matrix blocks and
+    limits the optional CSR coefficient cache to half this budget. A single
+    k point, returned arrays and eigensolver workspace can require extra
+    memory. Initial EPC projections have a separate budget.
 
 :ref:`Back to top <cal_title_keywords>`
 
@@ -500,7 +536,11 @@ dispersion block
    :default: False
    :block: dispersion
 
-    If **True**, the electron spectral functional along the electron dispersion will be calculated.
+    If **True**, calculate the spectral function along the selected electron
+    or phonon path. For phonons, QTrans integrates electronic transitions
+    over the k mesh at each path point and writes ``phonon.spectrum`` and
+    ``self_energy/phonon-se-*.dat``. The sparse phonon self-energy path
+    supports nonmagnetic systems without SOC.
 
 :ref:`Back to top <cal_title_keywords>`
 
@@ -1449,11 +1489,12 @@ self-energy block
 
 .. _cal_SE_type:
 .. param-card:: SE_type
-   :options: 'electron'
+   :options: 'electron' | 'phonon'
    :default: 'electron'
    :block: self-energy
 
-    Specifies the quasiparticle type of which the self-energy will be calculated.
+    Selects the quasiparticle for the self-energy. The **band** workflow
+    selects electrons and the **phonon** workflow selects phonons.
 
 :ref:`Back to top <cal_title_keywords>`
 

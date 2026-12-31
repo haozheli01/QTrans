@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Keywords of QTrans_run &mdash; QTrans 1.0.0 documentation</title>
+  <title>Keywords of QTrans_run &mdash; QTrans 1.1.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
@@ -18,7 +18,7 @@
     <link rel="canonical" href="https://haozheli01.github.io/QTrans/keywords/calculator.html" />
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../_static/documentation_options.js?v=8d563738"></script>
+      <script src="../_static/documentation_options.js?v=fc837d61"></script>
       <script src="../_static/doctools.js?v=fd6eb6e6"></script>
       <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
@@ -154,6 +154,7 @@ block_name2:
 <p><strong>Block &lt;advanced&gt;:</strong></p>
 <blockquote>
 <div><p><a class="reference internal" href="#cal-read-sparse-grad-mat"><span class="std std-ref">read_sparse_grad_mat</span></a>,
+<a class="reference internal" href="#cal-electron-solver"><span class="std std-ref">electron_solver</span></a>,
 <a class="reference internal" href="#cal-k-batch-mem"><span class="std std-ref">k_batch_mem</span></a>,
 <a class="reference internal" href="#cal-epc-cache-mem"><span class="std std-ref">epc_cache_mem</span></a>,
 <a class="reference internal" href="#cal-soc-switch"><span class="std std-ref">soc_switch</span></a>,
@@ -384,12 +385,42 @@ to <strong>False</strong> and set <code class="docutils literal notranslate"><sp
 </div>
 <div class="param-block">advanced</div></div>
 <p><a class="reference internal" href="#cal-title-keywords"><span class="std std-ref">Back to top</span></a></p>
+<div class="param-card advanced docutils container" id="cal-electron-solver">
+<div class="param-header">electron_solver</div><div class="param-meta">Options: <code>'auto' | 'legacy'</code><br>Default: <code>'auto'</code></div><div class="param-desc docutils container">
+<blockquote>
+<div><p>Controls electronic energies and wavefunctions across calculator modes.
+With <strong>auto</strong>, nonmagnetic calculations without SOC use small batches
+of k points and share Fourier phases between the Hamiltonian and overlap.
+Large sparse real-space matrices may be stored in CSR form. Only exact
+zeros are omitted. The solver retains the full orbital basis even when
+a calculation requests only a few bands.</p>
+<p>The solver uses a generalized Hermitian eigensolver for symmetric
+real-space data and preserves the original transformation for asymmetric
+inputs. Energy-only requests skip eigenvector output. For wavefunctions,
+a gap of at most 1e-5 eV adjacent to a requested band triggers the
+original solver at that k point. This protects band-resolved quantities
+against changes of basis within a nearly degenerate subspace.</p>
+<p>Select <strong>legacy</strong> to reproduce the original per-point assembly and
+full-spectrum Torch solver. Collinear and spinor calculations retain
+this path automatically. Numerical results from different solvers can
+differ by roundoff or by arbitrary eigenvector phases.</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">advanced</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">electron_solver</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">auto</span>
+</pre></div>
+</div>
+</div></blockquote>
+</div>
+<div class="param-block">advanced</div></div>
+<p><a class="reference internal" href="#cal-title-keywords"><span class="std std-ref">Back to top</span></a></p>
 <div class="param-card advanced docutils container" id="cal-k-batch-mem">
 <div class="param-header">k_batch_mem</div><div class="param-meta">Options: <code>Positive integer (MiB)</code><br>Default: <code>256</code></div><div class="param-desc docutils container">
 <blockquote>
 <div><p>Per-rank budget for batching electronic wavefunctions in supported
-calculations. The batch size depends on the orbital count. This setting
-does not change the budget for retaining initial EPC projections.</p>
+calculations. The orbital count sets the batch size. The automatic
+solver also uses this value to size its internal matrix blocks and
+limits the optional CSR coefficient cache to half this budget. A single
+k point, returned arrays and eigensolver workspace can require extra
+memory. Initial EPC projections have a separate budget.</p>
 </div></blockquote>
 </div>
 <div class="param-block">advanced</div></div>
@@ -563,7 +594,11 @@ Read <a class="reference internal" href="../theory/smear_method.html#tutorial-sm
 <div class="param-card dispersion docutils container" id="cal-disp-renormalize">
 <div class="param-header">disp_renormalize</div><div class="param-meta">Options: <code>True | False</code><br>Default: <code>False</code></div><div class="param-desc docutils container">
 <blockquote>
-<div><p>If <strong>True</strong>, the electron spectral functional along the electron dispersion will be calculated.</p>
+<div><p>If <strong>True</strong>, calculate the spectral function along the selected electron
+or phonon path. For phonons, QTrans integrates electronic transitions
+over the k mesh at each path point and writes <code class="docutils literal notranslate"><span class="pre">phonon.spectrum</span></code> and
+<code class="docutils literal notranslate"><span class="pre">self_energy/phonon-se-*.dat</span></code>. The sparse phonon self-energy path
+supports nonmagnetic systems without SOC.</p>
 </div></blockquote>
 </div>
 <div class="param-block">dispersion</div></div>
@@ -1349,9 +1384,10 @@ system, or <span class="math notranslate nohighlight">\(\mathrm{cm}^{-2}\)</span
 <section id="self-energy-block">
 <h3>self-energy block<a class="headerlink" href="#self-energy-block" title="Link to this heading"></a></h3>
 <div class="param-card self-energy docutils container" id="cal-se-type">
-<div class="param-header">SE_type</div><div class="param-meta">Options: <code>'electron'</code><br>Default: <code>'electron'</code></div><div class="param-desc docutils container">
+<div class="param-header">SE_type</div><div class="param-meta">Options: <code>'electron' | 'phonon'</code><br>Default: <code>'electron'</code></div><div class="param-desc docutils container">
 <blockquote>
-<div><p>Specifies the quasiparticle type of which the self-energy will be calculated.</p>
+<div><p>Selects the quasiparticle for the self-energy. The <strong>band</strong> workflow
+selects electrons and the <strong>phonon</strong> workflow selects phonons.</p>
 </div></blockquote>
 </div>
 <div class="param-block">self-energy</div></div>

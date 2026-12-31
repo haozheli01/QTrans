@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Release Notes &mdash; QTrans 1.0.0 documentation</title>
+  <title>Release Notes &mdash; QTrans 1.1.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=6a604523" />
@@ -18,7 +18,7 @@
     <link rel="canonical" href="https://haozheli01.github.io/QTrans/release_notes.html" />
       <script src="_static/jquery.js?v=5d32c60e"></script>
       <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="_static/documentation_options.js?v=8d563738"></script>
+      <script src="_static/documentation_options.js?v=fc837d61"></script>
       <script src="_static/doctools.js?v=fd6eb6e6"></script>
       <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="_static/design-tabs.js?v=fcb327ea"></script>
@@ -55,7 +55,10 @@
 <li class="toctree-l1"><a class="reference internal" href="workflow.html">Workflow</a></li>
 <li class="toctree-l1"><a class="reference internal" href="tutorials.html">Tutorials</a></li>
 <li class="toctree-l1"><a class="reference internal" href="input_keywords.html">Input Keywords</a></li>
-<li class="toctree-l1 current"><a class="current reference internal" href="#">Release Notes</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Release Notes</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#december-31-2026">1.1.0 (December 31, 2026)</a></li>
+</ul>
+</li>
 </ul>
 
         </div>
@@ -84,6 +87,27 @@
              
   <section id="release-notes">
 <h1>Release Notes<a class="headerlink" href="#release-notes" title="Link to this heading"></a></h1>
+<section id="december-31-2026">
+<h2>1.1.0 (December 31, 2026)<a class="headerlink" href="#december-31-2026" title="Link to this heading"></a></h2>
+<ul class="simple">
+<li><p>The default <a class="reference internal" href="keywords/calculator.html#cal-electron-solver"><span class="std std-ref">electron_solver</span></a> now batches
+Hamiltonian and overlap assembly for nonmagnetic systems without SOC.
+Workflows can request just the energies or wavefunctions they need
+while retaining the full orbital basis. Existing inputs work unchanged.</p></li>
+<li><p>For band-resolved wavefunctions, the solver uses the original algorithm
+at k points with nearly degenerate target bands. Collinear and spinor
+calculations also retain the original solver. Set <code class="docutils literal notranslate"><span class="pre">electron_solver</span></code>
+to <code class="docutils literal notranslate"><span class="pre">legacy</span></code> in the <code class="docutils literal notranslate"><span class="pre">advanced</span></code> block to compare results.</p></li>
+<li><p>EPC calculations reuse initial-state projections across phonon branches.
+<a class="reference internal" href="keywords/calculator.html#cal-epc-cache-mem"><span class="std std-ref">epc_cache_mem</span></a> controls their memory budget
+separately from <a class="reference internal" href="keywords/calculator.html#cal-k-batch-mem"><span class="std std-ref">k_batch_mem</span></a>. EPC path output
+reuses the phonon frequencies already computed by each MPI rank.</p></li>
+<li><p>Phonon self-energies now support sparse gradients for nonmagnetic
+systems without SOC. The calculation applies the initial-state energy
+window relative to the Fermi level and writes the self-energy and
+spectrum along the selected q path.</p></li>
+</ul>
+</section>
 </section>
 
 
