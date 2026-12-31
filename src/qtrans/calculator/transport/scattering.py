@@ -1,6 +1,7 @@
 """Mechanically extracted QTrans methods."""
 
 from mpi4py import MPI
+from qtrans.calculator.electrons import band_states, point_states
 from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
@@ -116,9 +117,7 @@ class _ScatteringMixin:
                 for iq, q in enumerate(q_grid_local):
                     # calculate the electronic info for k+q
                     kpq = k + q
-                    eig_kpq, wave_kpq = self._elec_cal_torch(kpq)
-                    eig_kpq = eig_kpq[band_indice, 0]
-                    wave_kpq = wave_kpq[0, band_indice, :]
+                    eig_kpq, wave_kpq = point_states(self, kpq, band_indice)
                     if is_ibte:
                         ikpq_fbz = BZ_index_list[iq] # index in IBZ
                         ikpq_ibz = IBZ_index_list[iq] # index in IBZ
@@ -310,10 +309,7 @@ class _ScatteringMixin:
                 fermi_ks = np.ascontiguousarray(fermi_weight(eig_k - self.efermi, self.temperature))
                 # Batch compute electronic structure for all k+q at once
                 kpq_list = k + q_grid_local  # (nqs_local, 3)
-                eig_kpq_all, wave_kpq_all = self._elec_cal_torch(kpq_list)
-                # eig_kpq_all: (norbs or 2*norbs, nqs_local), wave_kpq_all: (nqs_local, norbs or 2*norbs, norbs)
-                eig_kpq_all = eig_kpq_all[band_indice, :]    # (nbands, nqs_local)
-                wave_kpq_all = wave_kpq_all[:, band_indice, :]  # (nqs_local, nbands, norbs)
+                eig_kpq_all, wave_kpq_all = band_states(self, kpq_list, band_indice)
                 if mob_level == 'ibte':
                     BZ_index_list = self._get_kpq_BZ_index(kpq_list) # index in FBZ
                     IBZ_index_list = self.ir_indices[BZ_index_list] # index in IBZ
@@ -494,8 +490,7 @@ class _ScatteringMixin:
                     IBZ_index_list = self.ir_indices[BZ_index_list] # index in IBZ
                 for iq, q in enumerate(q_grid_local):
                     kpq = k + q
-                    eig_kpq, wave_kpq = self._elec_cal_torch(kpq)
-                    eig_kpq = np.stack((eig_kpq[band_indice, 0], eig_kpq[band_indice+self.norbs, 0]), axis=0)
+                    eig_kpq, wave_kpq = point_states(self, kpq, band_indice)
                     if is_ibte:
                         ikpq_ibz = IBZ_index_list[iq] # index in IBZ
                         ikpq_fbz = BZ_index_list[iq] # index in FBZ
@@ -508,7 +503,6 @@ class _ScatteringMixin:
                     if not emkpq_inside_table.any():
                         continue
                     jbands_inside_by_spin = [np.where(emkpq_inside_table[ispin])[0] for ispin in range(2)]
-                    wave_kpq = np.stack((wave_kpq[0, band_indice], wave_kpq[0, band_indice+self.norbs]), axis=0)
                     phase_kpq = np.exp(QTcts.JTWOPI*np.sum(self.nbr_shift_of_cell_sc*(kpq)[None,:], axis=-1)) # shape: (ncells,)
                     # phonon spectrum
                     apply_correction_for_this_q = apply_correction_for_qs[iq]
@@ -652,9 +646,7 @@ class _ScatteringMixin:
                         continue
                     # phonon spectrum
                     kpq = k + q
-                    eig_kpq, wave_kpq = self._elec_cal_torch(kpq)
-                    eig_kpq = eig_kpq[band_indice, 0]
-                    wave_kpq = wave_kpq[0, band_indice, :]
+                    eig_kpq, wave_kpq = point_states(self, kpq, band_indice)
                     if self.is_hole:
                         emkpq_inside_table = (eig_kpq >= efocus_threshold)
                     else:        
@@ -771,9 +763,7 @@ class _ScatteringMixin:
                     if not apply_correction_for_qs[iq]:
                         continue
                     kpq = k + q
-                    eig_kpq, wave_kpq = self._elec_cal_torch(kpq)
-                    eig_kpq = np.stack((eig_kpq[band_indice, 0], eig_kpq[band_indice+self.norbs, 0]), axis=0)
-                    wave_kpq = np.stack((wave_kpq[0, band_indice], wave_kpq[0, band_indice+self.norbs]), axis=0)
+                    eig_kpq, wave_kpq = point_states(self, kpq, band_indice)
                     if self.is_hole:
                         emkpq_inside_table = (eig_kpq >= efocus_threshold[:, None])
                     else:        
@@ -915,8 +905,7 @@ class _ScatteringMixin:
                     IBZ_index_list = self.ir_indices[BZ_index_list] # index in IBZ
                 for iq, q in enumerate(q_grid_local):
                     kpq = k + q
-                    eig_kpq, wave_kpq = self._elec_cal_torch(kpq)
-                    eig_kpq = np.stack((eig_kpq[band_indice, 0], eig_kpq[band_indice+self.norbs, 0]), axis=0)
+                    eig_kpq, wave_kpq = point_states(self, kpq, band_indice)
                     if is_ibte:
                         ikpq_ibz = IBZ_index_list[iq] # index in IBZ
                         ikpq_fbz = BZ_index_list[iq] # index in FBZ
@@ -928,7 +917,6 @@ class _ScatteringMixin:
                         emkpq_inside_table = (eig_kpq <= efocus_threshold[:, None])
                     if not emkpq_inside_table.any():
                         continue 
-                    wave_kpq = np.stack((wave_kpq[0, band_indice], wave_kpq[0, band_indice+self.norbs]), axis=0)
                     phase_kpq = np.ascontiguousarray(np.exp(QTcts.JTWOPI*np.sum(self.nbr_shift_of_cell_sc*(kpq)[None,:], axis=-1))) # shape: (ncells,)
                     # phonon spectrum
                     apply_correction_for_this_q = apply_correction_for_qs[iq]

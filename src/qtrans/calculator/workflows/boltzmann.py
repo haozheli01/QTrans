@@ -1,5 +1,6 @@
 """Real-time Boltzmann calculation workflow."""
 
+from qtrans.calculator.electrons import electron_energies
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
 import numpy as np
@@ -39,7 +40,7 @@ class _BoltzmannMixin:
         k_grid_local = k_grid_split[self.rank]
         if k_grid_local.size > 0:
             # enks_local: # shape if collinear (2*norbs, nks_local), else (norbs, nks_local)
-            enks_local, _ = self._elec_cal_torch(k_grid_local)
+            enks_local = electron_energies(self, k_grid_local)
         else:
             if self.spinor_mode == 'collinear':
                 enks_local = np.empty((2*self.norbs, 0))

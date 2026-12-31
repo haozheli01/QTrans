@@ -1,6 +1,7 @@
 """Scattering-rate breakdown calculation workflow."""
 
 from mpi4py import MPI
+from qtrans.calculator.electrons import electron_energies, point_states
 from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
@@ -78,9 +79,7 @@ class _BreakdownMixin:
                 phase_k = np.exp(QTcts.JTWOPI*np.sum(self.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
                 for iq, q in enumerate(q_grid_local):
                     kpq = k + q
-                    eig_kpq, wave_kpq = self._elec_cal_torch(kpq)
-                    eig_kpq = eig_kpq[band_indice, 0]
-                    wave_kpq = wave_kpq[0, band_indice, :]
+                    eig_kpq, wave_kpq = point_states(self, kpq, band_indice)
                     freq = freq_grid[iq]
                     match_table = self._get_match_table(eig_k, eig_kpq, freq)
                     if not match_table.any():
@@ -191,9 +190,7 @@ class _BreakdownMixin:
                 phase_k = np.exp(QTcts.JTWOPI*np.sum(self.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
                 for iq, q in enumerate(q_grid_local):
                     kpq = k + q
-                    eig_kpq, wave_kpq = self._elec_cal_torch(kpq)
-                    eig_kpq = eig_kpq[band_indice, 0]
-                    wave_kpq = wave_kpq[0, band_indice, :]
+                    eig_kpq, wave_kpq = point_states(self, kpq, band_indice)
                     freq = freq_grid[iq]
                     match_table = self._get_match_table(eig_k, eig_kpq, freq)
                     if not np.any(match_table, where=enk_inside_table[:, None, None]):
@@ -285,8 +282,7 @@ class _BreakdownMixin:
         k_grid_split = np.split(k_grid, indices_or_sections=split_sections, axis=0)
         k_grid_local = k_grid_split[self.rank]
         if k_grid_local.size > 0:
-            enks_local, _ = self._elec_cal_torch(k_grid_local)
-            enks_local = enks_local[self.bands_indices, :]
+            enks_local = electron_energies(self, k_grid_local, self.bands_indices)
         else:
             enks_local = np.empty((nbands, 0))
         enks_all = self.comm.gather(enks_local, root=0)

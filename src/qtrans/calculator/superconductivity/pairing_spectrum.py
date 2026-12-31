@@ -1,6 +1,7 @@
 """EPC pairing spectra and their spectral moments."""
 
 from mpi4py import MPI
+from qtrans.calculator.electrons import electron_states, point_states
 from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.errors import InputParameterError
@@ -60,11 +61,8 @@ def _sparse_epc_q_none_batched(calculator, q, freq, phon_vec_q,
     supplied, it is used before calculating k+q wavefunctions; this is the
     commensurate-grid fast path.
     """
+    # Keep the outer batch bounded for the full-spectrum compatibility path.
     nbranches = len(freq)
-    norbs = int(getattr(calculator, 'norbs', 0))
-    wave_bytes_per_k = max(1, norbs * norbs * np.dtype(np.complex128).itemsize)
-    # Keep the requested 1024 upper bound, but avoid allocating multi-GiB
-    # temporary eigenvector matrices with the current full-matrix solver.
     effective_batch = min(batch_size, get_k_batch_size(calculator, max_batch=batch_size))
     epc_q = np.zeros(nbranches, dtype=float)
     atomic_phase = np.exp(QTcts.JTWOPI * (calculator.graph_data.pos @ q))
@@ -85,8 +83,8 @@ def _sparse_epc_q_none_batched(calculator, q, freq, phon_vec_q,
             eig_kpq = eig_block[solve_indices]
         else:
             kpqs = np.ascontiguousarray(k_block + q)
-            eig_raw, wave_raw = calculator._elec_cal_torch(kpqs)
-            eig_block = np.ascontiguousarray(eig_raw[calculator.bands_indices].T)
+            eig_raw, wave_raw = electron_states(calculator, kpqs, calculator.bands_indices)
+            eig_block = np.ascontiguousarray(eig_raw.T)
             ematch_block = np.abs(eig_block - calculator.efermi) < calculator.e_thr
             valid = np.flatnonzero(np.any(ematch_block, axis=1))
             if valid.size == 0:
@@ -96,8 +94,8 @@ def _sparse_epc_q_none_batched(calculator, q, freq, phon_vec_q,
             wave_raw = wave_raw[solve_indices]
         if kpq_energy_table is not None and grid2ir_idx is not None:
             kpqs = np.ascontiguousarray(k_block[solve_indices] + q)
-            eig_raw, wave_raw = calculator._elec_cal_torch(kpqs)
-        wave_kpq = np.ascontiguousarray(wave_raw[:, calculator.bands_indices, :])
+            _, wave_raw = electron_states(calculator, kpqs, calculator.bands_indices)
+        wave_kpq = np.ascontiguousarray(wave_raw)
 
         # The native batch kernel consumes a leading k axis.  Build all
         # per-k arrays once for this block, then accumulate its (B,branch)
@@ -328,14 +326,7 @@ class _PairingSpectrumMixin:
                 if not enk_match_table.any():
                     continue
                 kpq = k+q
-                # shape if collinear (2*norbs, 1), (1, 2*norbs, norbs), else (norbs, 1), (1, norbs, norbs)
-                eig_kpqs, wave_kpqs = self._elec_cal_torch(kpq)
-                if self.spinor_mode == 'collinear':
-                    eig_kpqs = np.stack((eig_kpqs[self.bands_indices,0], eig_kpqs[self.bands_indices+self.norbs,0]), axis=0) # (2, nbands)
-                    wave_kpqs = np.stack((wave_kpqs[0, self.bands_indices, :], wave_kpqs[0, self.bands_indices+self.norbs, :]), axis=0) # (2, nbands, norbs)
-                else:
-                    eig_kpqs = eig_kpqs[self.bands_indices, 0] # (nbands)
-                    wave_kpqs = wave_kpqs[0, self.bands_indices, :] # (nbands, norbs)
+                eig_kpqs, wave_kpqs = point_states(self, kpq, self.bands_indices)
                 # skip the unmatch loops
                 emkq_match_table = np.abs(eig_kpqs - self.efermi) < self.e_thr
                 if not emkq_match_table.any():
@@ -804,9 +795,7 @@ class _PairingSpectrumMixin:
                 for iq, q in enumerate(q_grid_local):
                     freq = freq_grid[iq]
                     kpq = k+q
-                    eig_kpq, wave_kpq = self._elec_cal_torch(kpq) # (norbs, 1), (1, norbs, norbs)
-                    eig_kpq = eig_kpq[self.bands_indices, 0] # (nbands, )
-                    wave_kpq = wave_kpq[0, self.bands_indices] # (nbands, norbs)
+                    eig_kpq, wave_kpq = point_states(self, kpq, self.bands_indices)
                     emkq_match_table = np.abs(eig_kpq - self.efermi) < self.e_thr
                     if not np.any(emkq_match_table):
                         continue

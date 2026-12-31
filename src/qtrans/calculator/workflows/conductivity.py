@@ -1,6 +1,7 @@
 """Electrical and thermal conductivity calculation workflow."""
 """Conductivity and mobility calculation-mode entry point."""
 
+from qtrans.calculator.electrons import electron_energies
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import log
 from qtrans.numerics.random import random_cauchy
@@ -76,12 +77,10 @@ class _ConductivityMixin:
             block = get_k_batch_size(self)
             for start in range(0, len(k_grid_local), block):
                 stop = min(start + block, len(k_grid_local))
-                eig_block, wave_block = self._elec_cal_torch(k_grid_local[start:stop])
-                enks_local[:, start:stop] = eig_block
-                del eig_block, wave_block
+                enks_local[:, start:stop] = electron_energies(self, k_grid_local[start:stop])
         elif k_grid_local.size > 0:
             # enks_local: # shape if collinear (2*norbs, nks_local), else (norbs, nks_local)
-            enks_local, _ = self._elec_cal_torch(k_grid_local)
+            enks_local = electron_energies(self, k_grid_local)
         else:
             if self.spinor_mode == 'collinear':
                 enks_local = np.empty((2*self.norbs, 0))

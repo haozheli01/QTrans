@@ -1,5 +1,6 @@
 """Mechanically extracted QTrans methods."""
 
+from qtrans.calculator.electrons import point_states
 from qtrans.extensions.native import has_epc_projection
 from qtrans.core.timing import timed
 from qtrans.core.epc_cache import cache_mib, cache_stats
@@ -16,7 +17,7 @@ class _EPCMixin:
                          wqv:float, phvec_wap:np.ndarray,
                          tmp1:np.ndarray, grad_mat:np.ndarray,
                          phase_k:np.ndarray, phase_kpq:np.ndarray,
-                         dipole_correction:bool, electronic=None):
+                         dipole_correction:bool, electronic=None, *, short_range_only=False):
         factor = 1.0 / np.sqrt(2.0 * self.atomic_mass * wqv) # shape: (natoms, )
         if electronic is not None:
             epc = np.sum(electronic * factor[:, None] * phvec_wap)
@@ -26,6 +27,9 @@ class _EPCMixin:
             for i_m, m in enumerate(self.cell_cut_list): # ncells
                 for i_n, n in enumerate(self.cell_cut_list): # ncells
                     epc += np.conj(phase_kpq[m])*phase_k[n]*np.einsum('mnij,mnij', tmp2, grad_mat[i_m,i_n])
+        if short_range_only:
+            # The caller adds the precomputed complex long-range term once.
+            return epc
         if dipole_correction or self.quadrupole_correction:
             if self.system_2D:
                 epc_corr = self._get_LR_correction_2D(tmp1, k_cart, q_cart, factor, phvec_wap)
@@ -110,7 +114,7 @@ class _EPCMixin:
             apply_correction_for_qs = np.zeros(nqs, dtype=bool)
         k_fix = self._frac2car(k_fix)[0]
         epc_all:np.ndarray = None
-        eig_k, wave_k = self._elec_cal_torch(k_fix)
+        eig_k, wave_k = point_states(self, k_fix, bands_indices_ini)
         phase_k = np.exp(QTcts.JTWOPI*np.sum(self.nbr_shift_of_cell_sc*k_fix[None,:], axis=-1)) # shape: (ncells, )
         dense = None if is_sparse else DenseProjector(self)
         if is_sparse:
@@ -127,17 +131,13 @@ class _EPCMixin:
                 stats.path_builds += count
                 stats.observe(count, size, self._epc_path_capacity(len(caches)) * len(caches))
         if self.spinor_mode == 'collinear':
-            eig_k = np.stack((eig_k[bands_indices_ini, 0], eig_k[bands_indices_ini+self.norbs, 0]), axis=0)
-            wave_k = np.stack((wave_k[0, bands_indices_ini], wave_k[0, bands_indices_ini+self.norbs]), axis=0) # shape: (2, nbands_ini, norbs)
             projected = [self._project_epc_initial(cache, phase_k, wave)
                          for cache, wave in zip(caches, wave_k)]
             epc_all = np.zeros((2, nqs, nbands_ini, nbands_fin, nbranches))
             for iq, q in enumerate(q_path):
                 apply_correction_for_this_q = apply_correction_for_qs[iq]
                 kpq = k_fix + q
-                eig_kpq, wave_kpq = self._elec_cal_torch(kpq)
-                eig_kpq = np.stack((eig_kpq[bands_indices_fin, 0], eig_kpq[bands_indices_fin+self.norbs, 0]), axis=0)
-                wave_kpq = np.stack((wave_kpq[0, bands_indices_fin], wave_kpq[0, bands_indices_fin+self.norbs]), axis=0) # shape: (2, nbands_fin, norbs)
+                eig_kpq, wave_kpq = point_states(self, kpq, bands_indices_fin)
                 freq = np.abs(freq_grid[iq])
                 eigen_vec_phon = phon_vecs[iq]
                 for ispin in range(2):
@@ -145,16 +145,12 @@ class _EPCMixin:
                                                             apply_correction_for_this_q, self.grad_mat[ispin],
                                                             phase_k, do_symm, is_sparse, projected[ispin], dense)
         else:
-            eig_k = eig_k[bands_indices_ini, 0]
-            wave_k = wave_k[0, bands_indices_ini] # shape: (nbands_ini, norbs)
             projected = self._project_epc_initial(caches[0], phase_k, wave_k)
             epc_all = np.zeros((nqs, nbands_ini, nbands_fin, nbranches))
             for iq, q in enumerate(q_path):
                 apply_correction_for_this_q = apply_correction_for_qs[iq]
                 kpq = k_fix + q
-                eig_kpq, wave_kpq = self._elec_cal_torch(kpq)
-                eig_kpq = eig_kpq[bands_indices_fin, 0]
-                wave_kpq = wave_kpq[0, bands_indices_fin] # shape: (nbands_fin, norbs)
+                eig_kpq, wave_kpq = point_states(self, kpq, bands_indices_fin)
                 freq = np.abs(freq_grid[iq])
                 eigen_vec_phon = phon_vecs[iq] # shape (nbranches, natoms, 3)
                 epc_all[iq] = self._epc_norm_cal_kq(k_fix, q, eig_k, wave_k, eig_kpq, wave_kpq, freq, eigen_vec_phon,

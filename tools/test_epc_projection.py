@@ -67,6 +67,23 @@ class ProjectionTest(unittest.TestCase):
     q = np.array([[0., 0., 0.], [1.e-8, 0., 0.], [.1, .2, 0.], [.4, .1, .2]])
     bands = (np.array([3, 0]), np.array([2, 1, 3]))
 
+    def test_path_output_reuses_signed_frequencies(self):
+        from qtrans.calculator.workflows.epc import _EPCPlotMixin
+        for spin in ('none', 'collinear'):
+            c = Model(spin)
+            c.rank, c.rank_size, c.comm = 0, 1, None
+            c.high_symmetry_k_vecs, c.epc_path_fix_k = self.q, self.k
+            c.dispersion_select_index = self.bands
+            c.epc_grid_mode, c.read_sparse_grad_mat = False, True
+            freq, _ = c._phonon_cal(self.q)
+            expected = c.epc_cal_path(self.k, self.q, *self.bands, is_sparse=True)
+            with patch.object(c, '_phonon_cal', wraps=c._phonon_cal) as phonons, \
+                    patch.object(c, '_output_dispersion', create=True) as output:
+                _EPCPlotMixin.plot_epc(c)
+                phonons.assert_called_once()
+                np.testing.assert_array_equal(output.call_args.args[0], expected)
+                np.testing.assert_array_equal(output.call_args.kwargs['epc_frequencies'], freq)
+
     def test_complex_initial_projection(self):
         rng = np.random.default_rng(21)
         gradient = blocks(rng)

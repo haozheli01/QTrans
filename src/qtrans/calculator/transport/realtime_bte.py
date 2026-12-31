@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from mpi4py import MPI
+from qtrans.calculator.electrons import band_states
 from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
@@ -762,20 +763,13 @@ class _RealtimeBTEMixin:
         k_grid_split = np.split(kpts, indices_or_sections=split_sections, axis=0)
         k_grid_local = k_grid_split[self.rank]
         if k_grid_local.size > 0:
-            # enks_local: # shape if collinear (2*norbs, nks_local), else (norbs, nks_local)
-            enks_local, eigen_vecs_local = self._elec_cal_torch(k_grid_local)
+            enks_local, eigen_vecs_local = band_states(self, k_grid_local, self.bands_indices)
             if self.spinor_mode == 'collinear':
-                # eigen: (2, nbands, nks_local)
-                enks_local = np.stack((enks_local[self.bands_indices], enks_local[self.bands_indices+self.norbs]), axis=0)
-                # eigen_vecs: (2, nks_local, nbands, norbs)
-                eigen_vecs_local = np.stack((eigen_vecs_local[:, self.bands_indices], eigen_vecs_local[:, self.bands_indices+self.norbs]), axis=0)
                 nks_local = len(k_grid_local)
                 vnks = np.zeros((2, nks_local, nbands, 3))
                 for ispin in range(2):
                     vnks[ispin] = self._vel_nk_cal_from_HS(enks_local[ispin], eigen_vecs_local[ispin], k_grid_local, collinear_part_index=ispin) # (nks_local, nbands, 3)
             else:
-                enks_local = enks_local[self.bands_indices, :]
-                eigen_vecs_local = eigen_vecs_local[:, self.bands_indices, :]
                 vnks = self._vel_nk_cal_from_HS(enks_local, eigen_vecs_local, k_grid_local) # (nks_local, nbands, 3)
         else:
             if self.spinor_mode == 'collinear':

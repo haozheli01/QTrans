@@ -4,6 +4,7 @@ from collections import defaultdict
 from mpi4py import MPI
 from pymatgen.core.periodic_table import Element
 from pymatgen.core.structure import Structure
+from qtrans.calculator.electrons import band_energies, band_states
 from qtrans.core.constants import QTcts
 from qtrans.core.batch import get_k_batch_size
 from qtrans.numerics.gaussian import w0gauss
@@ -250,6 +251,9 @@ class _TransportCommonMixin:
 
     def _compute_electron_properties(self, k_grid_local, band_indice, band_edge_energy, nbands):
         """Compute eigenvalues, eigenvectors, velocities, and fermi speed for local k points."""
+        if self.cal_mode == 'pomega':
+            # The phase-space sum consumes only electronic energies at k and k+q.
+            return band_energies(self, k_grid_local, band_indice), None, None, None
         if (self.cal_mode == 'conductivity' and self.spinor_mode == 'none'
                 and not self.soc_switch and self.read_sparse_grad_mat):
             nlocal = len(k_grid_local)
@@ -259,32 +263,18 @@ class _TransportCommonMixin:
             block = get_k_batch_size(self)
             for start in range(0, nlocal, block):
                 stop = min(start + block, nlocal)
-                eig_raw, wave_raw = self._elec_cal_torch(k_grid_local[start:stop])
-                eig_sel = np.ascontiguousarray(eig_raw[band_indice, :])
-                wave_sel = np.ascontiguousarray(wave_raw[:, band_indice, :])
+                eig_sel, wave_sel = band_states(self, k_grid_local[start:stop], band_indice)
                 eigen[:, start:stop] = eig_sel
                 eigen_vecs[start:stop] = wave_sel
                 vnks[start:stop] = self._vel_nk_cal_from_HS(
                     eig_sel, wave_sel, k_grid_local[start:stop])
-                del eig_raw, wave_raw, eig_sel, wave_sel
+                del eig_sel, wave_sel
             return eigen, eigen_vecs, vnks, None
         vnks = None
         fermi_speed = None
         if k_grid_local.size > 0:
-            # eigen: (norbs, nk_local) eigen_vecs: (nk_local, norbs, norbs)
-            eigen, eigen_vecs = self._elec_cal_torch(k_grid_local)
+            eigen, eigen_vecs = band_states(self, k_grid_local, band_indice)
             if self.spinor_mode == 'collinear':
-                # eigen: (2, nbands, nks_local)
-                nks_local = eigen.shape[1]
-                eigen_col = np.empty((2, nbands, nks_local), dtype=eigen.dtype)
-                eigen_col[0] = eigen[band_indice]
-                eigen_col[1] = eigen[band_indice+self.norbs]
-                eigen = eigen_col
-                # eigen_vecs: (2, nks_local, nbands, norbs)
-                eigen_vecs_col = np.empty((2, nks_local, nbands, self.norbs), dtype=eigen_vecs.dtype)
-                eigen_vecs_col[0] = eigen_vecs[:, band_indice]
-                eigen_vecs_col[1] = eigen_vecs[:, band_indice+self.norbs]
-                eigen_vecs = eigen_vecs_col
                 if self.cal_mode in ('resistivity', 'conductivity'):
                     nks_local = len(k_grid_local)
                     vnks = np.zeros((2, nks_local, nbands, 3))
@@ -297,8 +287,6 @@ class _TransportCommonMixin:
                         for s in range(2):
                             fermi_speed[s] = delta_nks[s].T.ravel() @ vnks_sq[s].reshape(-1, 3)
             else:
-                eigen = eigen[band_indice, :]
-                eigen_vecs = eigen_vecs[:, band_indice, :]
                 if self.cal_mode in ('resistivity', 'conductivity'):
                     vnks = self._vel_nk_cal_from_HS(eigen, eigen_vecs, k_grid_local)
                     if self.cal_mode == 'resistivity':

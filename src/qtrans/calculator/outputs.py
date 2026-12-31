@@ -126,7 +126,7 @@ class _OutputMixin:
             np.savetxt(fout, output_data, fmt=fmt)
             fout.write("\n")
 
-    def _output_dispersion(self, data:np.ndarray, mode:str, infos=np.ndarray):
+    def _output_dispersion(self, data:np.ndarray, mode:str, infos=None, *, epc_frequencies=None):
         if mode == 'band':
             # The spectral-function workflow returns its own active band set.
             indices = (self.bands_indices if self.disp_renormalize else self.dispersion_select_index) + 1
@@ -153,9 +153,10 @@ class _OutputMixin:
                 fout.write(f"# q_node: {'  '.join(f'{round(k, 10)}' for k in self.high_symmetry_k_nodes)}\n")
                 self._output_write_dispersion_matrix(fout, data * QTcts.HARTREEtoMEV, ["q_path", *labels])
         elif mode == 'epc':
-            freq_grid, _ = self._phonon_cal(self.high_symmetry_k_vecs)  # (nqs, nbranches)
-            freq_grid = np.where(freq_grid > 0.0, freq_grid, 0.0) # to avoid imaginary frequency
-            # maybe phonon calculations are repeated ...........
+            if epc_frequencies is None:
+                epc_frequencies, _ = self._phonon_cal(self.high_symmetry_k_vecs)
+            # Imaginary frequencies retain their sign until this output step.
+            freq_grid = np.where(epc_frequencies > 0.0, epc_frequencies, 0.0)
             factor = np.sqrt(2*self.atomic_mass.sum() * freq_grid)  # shape (nqs, nbranches)
 
             if self.spinor_mode == 'collinear':

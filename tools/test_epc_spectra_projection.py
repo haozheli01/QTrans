@@ -62,6 +62,44 @@ class Model:
 
 
 class SpectraTest(unittest.TestCase):
+    def test_phonon_self_energy_sparse(self):
+        from qtrans.calculator.epc import _EPCMixin
+        from qtrans.calculator.transport.common import _TransportCommonMixin
+
+        c = Model()
+        c.comm = MPI.COMM_SELF
+        c.cell_cut_list = [0, 1]
+        c.quadrupole_correction = True
+        c._get_match_table = _TransportCommonMixin._get_match_table.__get__(c)
+        c._epc_cal_element = _EPCMixin._epc_cal_element.__get__(c)
+        sparse = c.grad_mat
+        dense = np.zeros((2, 2, 2, 2, 1, 3))
+        for (i, j, atom, direction), (data, _, _) in sparse.items():
+            dense[i, j, :, :, atom, direction] = [[data[0], data[1]], [data[2], 0.]]
+        c._transport_prepare = lambda *a, **kw: (
+            [-.2, .2], [c.k], c.eigen, c.waves, c.q, None,
+            c.freq, c.vec, np.array([True, False]))
+        # Test coherent LRC interference, both cache states and an arbitrary
+        # shared energy offset for the Fermi level and the eigenvalues.
+        def run(use_sparse, budget):
+            c.epc_cache_mem = budget
+            c.grad_mat = sparse if use_sparse else dense
+            c.read_sparse_grad_mat = use_sparse
+            result = spectrum._spectrum_function_phonon(c, c.k, c.q)
+            self.assertGreater(np.linalg.norm(result[-2]), 0.)
+            return result[-2:]
+        expected = run(False, 0)
+        for sparse_enabled in (False, True):
+            for budget in (0, 1):
+                for actual, ref in zip(run(sparse_enabled, budget), expected):
+                    np.testing.assert_allclose(actual, ref, rtol=1.e-11, atol=1.e-11)
+        original = c._elec_cal_torch
+        c.eigen += 2.
+        c.efermi += 2.
+        c._elec_cal_torch = lambda k: (original(k)[0] + 2., original(k)[1])
+        for actual, ref in zip(run(True, 1), expected):
+            np.testing.assert_allclose(actual, ref, rtol=1.e-10, atol=1.e-10)
+
     def test_pairing_filtered_batches(self):
         c = Model()
         cache = prepare_sparse_grad_cache(c.grad_mat)

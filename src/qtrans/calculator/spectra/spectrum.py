@@ -1,6 +1,7 @@
 """Electronic and phonon spectral-function calculations."""
 
 from mpi4py import MPI
+from qtrans.calculator.electrons import band_states, point_states
 from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
@@ -11,6 +12,7 @@ from qtrans.calculator.spectra.self_energy_modes import (
 )
 from qtrans.extensions import electron_self_energy_cal_EPC_helper_sparse
 from qtrans.extensions import electron_self_energy_cal_EPC_helper_sparse_batch
+from qtrans.extensions import epc_elements_cal_helper_sparse
 from qtrans.extensions import free_grad_mat_context
 from qtrans.extensions import prepare_grad_mat
 from qtrans.extensions import prepare_sparse_grad_cache
@@ -34,15 +36,41 @@ def spectrum_function_cal(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_meta
         freq_all, phon_vecs_all, omega_list, self_energies, spectrum_func = _spectrum_function_phonon(QTc_obj, k_grid, q_grid, is_metal)
         return freq_all, phon_vecs_all, omega_list, self_energies, spectrum_func
 
-def _spectrum_function_phonon(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_metal:bool=False):
-    if QTc_obj.read_sparse_grad_mat:
-        pass
-    else:
-        freq_all, phon_vecs_all, omega_list, self_energies, spectrum_func = _spectrum_function_phonon_dense(QTc_obj, k_grid, q_grid, is_metal)
-    return freq_all, phon_vecs_all, omega_list, self_energies, spectrum_func
+def _phonon_sparse_g(calculator, projection, ik, phase_k, phase_kpq, wave_k,
+                      wave_kpq, freq, modes, active, matches, correction):
+    """Absolute g for matched transitions, with coherent long-range addition."""
+    args = projection.args(ik, phase_k, phase_kpq, wave_k, wave_kpq, freq,
+                           modes, initial=active, matches=matches)
+    if args:
+        amplitude = args[0]
+        if correction is not None:
+            amplitude += correction
+        return np.abs(amplitude)
 
-def _spectrum_function_phonon_dense(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_metal:bool=False):
-    projection = DenseProjector(QTc_obj)
+    # Same sparse pair contraction as epc_cal_path when projections are disabled.
+    factors = np.zeros((len(freq), calculator.natoms))
+    np.divide(1., np.sqrt(2. * np.abs(freq[:, None]) * calculator.atomic_mass[None]),
+              out=factors, where=freq[:, None] != 0)
+    modes = np.ascontiguousarray(modes, dtype=np.complex128)
+    phase_k = np.ascontiguousarray(phase_k, dtype=np.complex128)
+    phase_kpq = np.ascontiguousarray(phase_kpq, dtype=np.complex128)
+    zero = np.zeros(len(freq), dtype=np.complex128)
+    result = np.zeros(matches.shape, dtype=float)
+    for i, j in zip(*np.where(active[:, None] & matches.any(axis=-1))):
+        coeff = np.ascontiguousarray(np.outer(wave_kpq[j].conj(), wave_k[i]),
+                                     dtype=np.complex128)
+        corr = zero if correction is None else np.ascontiguousarray(
+            correction[i, j], dtype=np.complex128)
+        epc_elements_cal_helper_sparse(factors, modes, phase_k, phase_kpq,
+                                       calculator.grad_mat, coeff, corr, result[i, j])
+    return result
+
+
+def _spectrum_function_phonon(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_metal:bool=False):
+    sparse = QTc_obj.read_sparse_grad_mat
+    if sparse and QTc_obj.spinor_mode != 'none':
+        raise NotImplementedError("Sparse phonon self-energy requires scalar wavefunctions.")
+    projection = SparseProjector(QTc_obj, QTc_obj.grad_mat) if sparse else DenseProjector(QTc_obj)
     efocus_threshold, k_grid_all, eigen, eigen_vecs, q_grid_local, _, freq_grid, phon_vecs, apply_correction_for_qs = \
         QTc_obj._transport_prepare(k_grid, q_grid, QTc_obj.bands_indices, band_edge_energy=QTc_obj.efermi, is_metal=is_metal)
     omega_list = np.arange(QTc_obj.SE_erange[0], QTc_obj.SE_erange[1]+QTc_obj.SE_erange[2]/10.0, QTc_obj.SE_erange[2])
@@ -55,7 +83,7 @@ def _spectrum_function_phonon_dense(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarra
     ipi = 1.0j*QTcts.PI
     self_energies_local = np.zeros((nqs_local, nbranches, nomegas), dtype=complex)
     if QTc_obj.rank == 0:
-        logger = time_logger(QTc_obj.rank_size, 'spectrum_function_phonon_dense')
+        logger = time_logger(QTc_obj.rank_size, 'spectrum_function_phonon')
 
     ik_all = -1
     for send_rank in range(QTc_obj.rank_size):
@@ -63,15 +91,16 @@ def _spectrum_function_phonon_dense(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarra
         for ik, k in enumerate(k_grid_all[send_rank]):
             ik_all += 1
             eig_k, wave_k = eigen_recv[:, ik], eigen_vecs_recv[ik]
-            enk_inside_table = (eig_k >= efocus_threshold[0]) & (eig_k <= efocus_threshold[1])
+            # The focus window is relative to E_F. Keep the absolute energies
+            # for differences and for the Fermi functions below.
+            relative = eig_k - QTc_obj.efermi
+            enk_inside_table = (relative >= efocus_threshold[0]) & (relative <= efocus_threshold[1])
             if not enk_inside_table.any():
                 continue
             phase_k = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
             for iq, q in enumerate(q_grid_local):
                 kpq = k + q
-                eig_kpq, wave_kpq = QTc_obj._elec_cal_torch(kpq)
-                eig_kpq = eig_kpq[QTc_obj.bands_indices, 0]
-                wave_kpq = wave_kpq[0, QTc_obj.bands_indices, :]
+                eig_kpq, wave_kpq = point_states(QTc_obj, kpq, QTc_obj.bands_indices)
                 apply_correction_for_this_q = apply_correction_for_qs[iq]
                 freq = freq_grid[iq]
                 eigen_vec_phon = phon_vecs[iq]
@@ -83,30 +112,36 @@ def _spectrum_function_phonon_dense(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarra
                 fermi_kpqs = fermi_weight(eig_kpq - QTc_obj.efermi, QTc_obj.temperature)
                 fermi_ks = fermi_weight(eig_k - QTc_obj.efermi, QTc_obj.temperature)
                 phase_kpq = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*(kpq)[None,:], axis=-1)) # shape: (ncells,)
+                epc_corr = None
                 if apply_correction_for_this_q:
-                    epc_corr, tmp1_save = QTc_obj._get_LR_correction_kq(
-                        q, freq, phvec_wap, match_table, enk_inside_table, k, wave_k, wave_kpq, return_tmp1=True)
-                else:
-                    tmp1_save = np.einsum('jm,in -> jimn', np.conj(wave_kpq), wave_k)
+                    epc_corr = QTc_obj._get_LR_correction_kq(
+                        q, freq, phvec_wap, match_table, enk_inside_table, k, wave_k, wave_kpq)
+                if sparse:
+                    g_abs = _phonon_sparse_g(
+                        QTc_obj, projection, ik_all, phase_k, phase_kpq, wave_k,
+                        wave_kpq, freq, phvec_wap, enk_inside_table, match_table, epc_corr)
                 for iband in (np.where(enk_inside_table)[0]):
                     for jband in range(nbands):
                         if np.abs(eig_kpq[jband] - eig_k[iband]) < QTcts.TENPM10:
                             continue
                         if not match_table[iband, jband].any():
                             continue
-                        electronic = projection.pair(
-                            QTc_obj.grad_mat, phase_k, phase_kpq, wave_k[iband], wave_kpq[jband])
-                        tmp1 = tmp1_save[jband, iband]
+                        if not sparse:
+                            electronic = projection.pair(
+                                QTc_obj.grad_mat, phase_k, phase_kpq, wave_k[iband], wave_kpq[jband])
+                            tmp1 = np.outer(wave_kpq[jband].conj(), wave_k[iband])
                         for ibranch in range(nbranches):
                             if match_table[iband, jband, ibranch]:
-                                epc = QTc_obj._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
-                                                            tmp1, QTc_obj.grad_mat, phase_k, phase_kpq,
-                                                            dipole_correction=False, electronic=electronic)
-                                if apply_correction_for_this_q:
-                                    epc = epc + epc_corr[iband, jband, ibranch]
-                                    g2_tmp = np.abs(epc) * np.abs(epc)
+                                if sparse:
+                                    g2_tmp = g_abs[iband, jband, ibranch] ** 2
                                 else:
-                                    g2_tmp = np.abs(epc) * np.abs(epc)
+                                    epc = QTc_obj._epc_cal_element(
+                                        k, q, freq[ibranch], phvec_wap[ibranch], tmp1, QTc_obj.grad_mat,
+                                        phase_k, phase_kpq, dipole_correction=False,
+                                        electronic=electronic, short_range_only=True)
+                                    if epc_corr is not None:
+                                        epc += epc_corr[iband, jband, ibranch]
+                                    g2_tmp = np.abs(epc) ** 2
                                 occ_term = fermi_kpqs[jband] - fermi_ks[iband]
                                 resonant_term1 = eig_kpq[jband] - eig_k[iband] - omega_list - ieta
                                 resonant_term2 = np.real(eig_kpq[jband] - eig_k[iband] - ieta)
@@ -256,9 +291,7 @@ def _spectrum_function_electron_epc_dense(QTc_obj, k_grid:np.ndarray, q_grid:np.
                     continue
                 phase_k = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
                 kpq = k + q
-                eig_kpq, wave_kpq = QTc_obj._elec_cal_torch(kpq)
-                eig_kpq = eig_kpq[QTc_obj.bands_indices, 0]
-                wave_kpq = wave_kpq[0, QTc_obj.bands_indices, :]
+                eig_kpq, wave_kpq = point_states(QTc_obj, kpq, QTc_obj.bands_indices)
                 eig_kpq_shifted = eig_kpq - QTc_obj.efermi
                 match_table = QTc_obj._get_match_table(omega_list, eig_kpq_shifted, freq, include_off_diag=True)
                 if not match_table.any():
@@ -381,12 +414,12 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
             atomic_phase = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
             phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
             kpqs = np.ascontiguousarray(k_grid + q)
-            eig_kpqs_raw, wave_kpqs_raw = QTc_obj._elec_cal_torch(kpqs)
+            eig_kpqs_raw, wave_kpqs_raw = band_states(QTc_obj, kpqs, QTc_obj.bands_indices)
             # The batch C API uses [ik, band, ...] layout.  Keep this conversion
             # explicit for both the scalar fallback and the batch helper.
-            eig_kpqs = np.ascontiguousarray(eig_kpqs_raw[QTc_obj.bands_indices].T)
+            eig_kpqs = np.ascontiguousarray(eig_kpqs_raw.T)
             eig_kpqs_shifted = np.ascontiguousarray(eig_kpqs - QTc_obj.efermi)
-            wave_kpqs = np.ascontiguousarray(wave_kpqs_raw[:, QTc_obj.bands_indices, :])
+            wave_kpqs = np.ascontiguousarray(wave_kpqs_raw)
             match_table_all = _get_batch_epc_match_table(
                 omega_list, eig_kpqs_shifted, freq,
                 QTc_obj.phonon_frequency_cutoff, QTc_obj.e_thr)
@@ -559,9 +592,7 @@ def _spectrum_function_electron_epc_collinear_dense(QTc_obj, k_grid:np.ndarray, 
                     continue
                 phase_k = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
                 kpq = k + q
-                eig_kpq, wave_kpq = QTc_obj._elec_cal_torch(kpq)
-                eig_kpq = np.stack((eig_kpq[QTc_obj.bands_indices, 0], eig_kpq[QTc_obj.bands_indices+QTc_obj.norbs, 0]), axis=0)
-                wave_kpq = np.stack((wave_kpq[0, QTc_obj.bands_indices], wave_kpq[0, QTc_obj.bands_indices+QTc_obj.norbs]), axis=0)
+                eig_kpq, wave_kpq = point_states(QTc_obj, kpq, QTc_obj.bands_indices)
                 phase_kpq = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*(kpq)[None,:], axis=-1)) # shape: (ncells,)
                 for ispin in range(2):
                     if not is_metal:
@@ -650,9 +681,7 @@ def _spectrum_function_electron_epc_collinear_sparse(QTc_obj, k_grid:np.ndarray,
         atomic_phase = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
         phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
         kpqs = k_grid + q
-        eig_kpqs, wave_kpqs = QTc_obj._elec_cal_torch(kpqs)
-        eig_kpqs = np.stack((eig_kpqs[QTc_obj.bands_indices], eig_kpqs[QTc_obj.bands_indices+QTc_obj.norbs]), axis=0)
-        wave_kpqs = np.stack((wave_kpqs[:, QTc_obj.bands_indices], wave_kpqs[:, QTc_obj.bands_indices+QTc_obj.norbs]), axis=0)
+        eig_kpqs, wave_kpqs = band_states(QTc_obj, kpqs, QTc_obj.bands_indices)
         phase_q = np.exp(QTcts.JTWOPI * (QTc_obj.nbr_shift_of_cell_sc @ q))
         phase_kpq_all = phase_k_all * phase_q[:, None]
         for ik, k in enumerate(k_grid):

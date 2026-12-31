@@ -1,6 +1,7 @@
 """Shared ERTA and IBTE transport-solver services."""
 
 from mpi4py import MPI
+from qtrans.calculator.electrons import band_states
 from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
@@ -596,13 +597,7 @@ class _TransportSolverMixin:
                 Collinear: shape (2, nk_local, nbands, 3). Non-collinear: shape (nk_local, nbands, 3).
         """
         if k_grid_local.size > 0:
-            eigen_local, eigen_vecs_local = self._elec_cal_torch(k_grid_local)
-            if self.spinor_mode == 'collinear':
-                eigen_local = np.stack((eigen_local[self.bands_indices], eigen_local[self.bands_indices+self.norbs]), axis=0)
-                eigen_vecs_local = np.stack((eigen_vecs_local[:, self.bands_indices], eigen_vecs_local[:, self.bands_indices+self.norbs]), axis=0)
-            else:
-                eigen_local = eigen_local[self.bands_indices]
-                eigen_vecs_local = eigen_vecs_local[:, self.bands_indices]
+            eigen_local, eigen_vecs_local = band_states(self, k_grid_local, self.bands_indices)
             if self.spinor_mode == 'collinear':
                 vnks_local = np.zeros((2, len(k_grid_local), nbands, 3))
                 vnks_local[0] = self._vel_nk_cal_from_HS(eigen_local[0], eigen_vecs_local[0], k_grid_local, collinear_part_index=0)

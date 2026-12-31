@@ -1,6 +1,7 @@
 """Density-of-states calculation workflows."""
 
 from mpi4py import MPI
+from qtrans.calculator.electrons import electron_energies
 from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.numerics.gaussian import w0gauss
@@ -94,7 +95,7 @@ class _DOSMixin:
             # enks_local (norbs, nks_local)
             nks_local = len(k_grid_all[self.rank])
             k_grid_all[self.rank] = self._frac2car(k_grid_all[self.rank])
-            enks_local, _ = self._elec_cal_torch(k_grid_all[self.rank])
+            enks_local = electron_energies(self, k_grid_all[self.rank])
             weights_k_local = weights_k_all[self.rank]
             if self.spinor_mode == 'collinear':
                 # enks_local (2, norbs, nks_local)

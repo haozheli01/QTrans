@@ -9,6 +9,7 @@ calculator_default_parameters:Dict[str, Dict[str, Any]] = {
         'read_sparse_grad_mat': True,
         # Independent MiB budgets per MPI rank.
         'k_batch_mem': 256,
+        'electron_solver': 'auto',
         'epc_cache_mem': 256,
         'q_split_mode': 'hash-cyclic',
         'soc_switch': False,

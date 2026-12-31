@@ -1,6 +1,7 @@
 """Pairing-spectrum calculation workflow."""
 
 from mpi4py import MPI
+from qtrans.calculator.electrons import band_energies
 from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import log
@@ -196,12 +197,8 @@ class _PomegaMixin:
         valid_q_indices = np.where(has_valid_branch)[0]
         valid_q_grid = q_grid_local[valid_q_indices]  # (nqs_valid, 3)
         nqs_valid = len(valid_q_indices)
-        # Cache band index arrays
-        if self.spinor_mode == 'collinear':
-            bands_up = self.bands_indices
-            bands_down = self.bands_indices + self.norbs
-        # Batch size for _elec_cal_torch (tune to control memory usage)
-        batch_size = min(nqs_valid, 64)
+        # A rank with no valid q points still participates in the broadcasts.
+        batch_size = 64
         if self.rank == 0:
             logger = time_logger(self.rank_size, 'Pomega_cal_epc')
         for send_rank in range(self.rank_size):
@@ -219,10 +216,9 @@ class _PomegaMixin:
                     q_batch = valid_q_grid[batch_start:batch_end]  # (batch_len, 3)
                     iq_batch = valid_q_indices[batch_start:batch_end]
                     kpq_batch = k + q_batch  # (batch_len, 3)
-                    eig_kpq_batch, _ = self._elec_cal_torch(kpq_batch)  # (norbs, batch_len) or (2*norbs, batch_len)
+                    eig_kpq_batch = band_energies(self, kpq_batch, self.bands_indices)
                     if self.spinor_mode == 'collinear':
-                        eig_kpq_up = eig_kpq_batch[bands_up]    # (nbands, batch_len)
-                        eig_kpq_down = eig_kpq_batch[bands_down]  # (nbands, batch_len)
+                        eig_kpq_up, eig_kpq_down = eig_kpq_batch
                         # delta and match for both spins: (nbands, batch_len)
                         delta_mkq_up = w0gauss((eig_kpq_up - self.efermi) * self.inv_smeark) * self.inv_smeark
                         delta_mkq_down = w0gauss((eig_kpq_down - self.efermi) * self.inv_smeark) * self.inv_smeark
@@ -239,7 +235,7 @@ class _PomegaMixin:
                             epc_strengths[0, iq, bm] += factor_spin0[i]
                             epc_strengths[1, iq, bm] += factor_spin1[i]
                     else:
-                        eig_kpq = eig_kpq_batch[self.bands_indices]    # (nbands, batch_len)
+                        eig_kpq = eig_kpq_batch
                         # delta and match for both spins: (nbands, batch_len)
                         delta_mkq = w0gauss((eig_kpq - self.efermi) * self.inv_smeark) * self.inv_smeark
                         emkq_match = np.abs(eig_kpq - self.efermi) < self.e_thr

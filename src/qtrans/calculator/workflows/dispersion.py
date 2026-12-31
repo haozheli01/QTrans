@@ -2,6 +2,7 @@
 
 from pymatgen.core.periodic_table import Element
 from pymatgen.core.structure import Structure
+from qtrans.calculator.electrons import band_energies, band_states, electron_energies
 from qtrans.core.timing import section, timed
 from qtrans.calculator.spectra.spectrum import spectrum_function_cal
 from qtrans.calculator.spectra.self_energy_modes import check_mode_output, write_mode_output
@@ -27,8 +28,7 @@ class _DispersionMixin:
             delta_sum_nks = np.sum(delta_nks, axis=1)   # shape: (2, nks)
             for iq, q in enumerate(q_grid):
                 kpq_grid = k_grid + q
-                eig_kpq_all, _ = self._elec_cal_torch(kpq_grid)
-                eig_kpq_all = np.stack((eig_kpq_all[self.bands_indices], eig_kpq_all[self.bands_indices+self.norbs]), axis=0)  # shape: (2, nbands, nks)
+                eig_kpq_all = band_energies(self, kpq_grid, self.bands_indices)
                 delta_mkq = w0gauss((eig_kpq_all - self.efermi) * self.inv_smeark) * self.inv_smeark
                 delta_sum_mkqs = np.sum(delta_mkq, axis=1)   # shape: (2, nks)
                 nesting_func[:, iq] = np.einsum('sk, sk, k->s', delta_sum_nks, delta_sum_mkqs, self.weight_k)
@@ -39,8 +39,7 @@ class _DispersionMixin:
             delta_sum_nks = np.sum(delta_nks, axis=0)   # shape: (nks, )
             for iq, q in enumerate(q_grid):
                 kpq_grid = k_grid + q
-                eig_kpq_all, _ = self._elec_cal_torch(kpq_grid)
-                eig_kpq_all = eig_kpq_all[self.bands_indices]  # shape: (nbands, nks)
+                eig_kpq_all = electron_energies(self, kpq_grid, self.bands_indices)
                 delta_mkq = w0gauss((eig_kpq_all - self.efermi) * self.inv_smeark) * self.inv_smeark
                 delta_sum_mkqs = np.sum(delta_mkq, axis=0)   # shape: (nks, )
                 nesting_func[iq] = np.sum(delta_sum_nks * delta_sum_mkqs * self.weight_k)
@@ -75,7 +74,7 @@ class _DispersionMixin:
             k_grid_local = split_into_rank(k_grid_ibz, 0, self.rank, self.rank_size)
             if k_grid_local.size > 0:
                 # enks_local: # shape if collinear (2*norbs, nks_local), else (norbs, nks_local)
-                enks_local, _ = self._elec_cal_torch(k_grid_local)
+                enks_local = electron_energies(self, k_grid_local)
             else:
                 if self.spinor_mode == 'collinear':
                     enks_local = np.empty((2*self.norbs, 0))
@@ -176,7 +175,7 @@ class _DispersionMixin:
             k_grid_fbz_local, split_indices_fbz = split_into_rank(k_grid_fbz, 0, self.rank, self.rank_size, return_indices=True)
             if k_grid_ibz_local.size > 0:
                 # enks_local: # shape if collinear (2*norbs, nks_local), else (norbs, nks_local)
-                enks_local, _ = self._elec_cal_torch(k_grid_ibz_local)
+                enks_local = electron_energies(self, k_grid_ibz_local)
             else:
                 if self.spinor_mode == 'collinear':
                     enks_local = np.empty((2*self.norbs, 0))
@@ -217,15 +216,8 @@ class _DispersionMixin:
             nbands = len(self.dispersion_select_index)
             hsk_path_vecs_local = split_into_rank(hsk_path_vecs, 0, self.rank, self.rank_size)
             if hsk_path_vecs_local.size > 0:            
-                # enks_local: shape none->(norbs, nks_local); col->(2*norbs, nks_local);  nc->(2*norbs, nks_local)
                 with section("Electron", "_elec_cal_torch"):
-                    enks_local, _ = self._elec_cal_torch(hsk_path_vecs_local)
-                if self.spinor_mode in ['none', 'nc']:
-                    # enks_local: (nbands, nks_local)
-                    enks_local = enks_local[self.dispersion_select_index, :]
-                elif self.spinor_mode == 'collinear':
-                    # enks_local: (2, nbands, nks_local)
-                    enks_local = np.stack((enks_local[self.dispersion_select_index], enks_local[self.dispersion_select_index+self.norbs]), axis=0)
+                    enks_local = band_energies(self, hsk_path_vecs_local, self.dispersion_select_index)
             else:
                 if self.spinor_mode in ['none', 'nc']:
                     enks_local = np.empty((nbands, 0))
@@ -261,25 +253,13 @@ class _DispersionMixin:
         nk_local = len(k_local)
 
         if nk_local > 0:
-            # enks_raw: (norbs, nk_local) or (2*norbs, nk_local); wfn_raw: (nk_local, norbs, norbs)
-            enks_raw, wfn_raw = self._elec_cal_torch(k_local)
+            enks_local, wfn_local = band_states(self, k_local, band_indices)
             if self.spinor_mode == 'collinear':
-                # enks_local: (2, nbands, nk_local)
-                enks_local = np.stack((enks_raw[band_indices], enks_raw[band_indices+self.norbs]), axis=0)
-                # wfn_local: (2, nk_local, nbands, norbs)
-                wfn_local = np.stack((wfn_raw[:, band_indices], wfn_raw[:, band_indices+self.norbs]), axis=0)
                 vnks_local = np.zeros((2, nk_local, nbands, 3))
                 for ispin in range(2):
                     vnks_local[ispin] = self._vel_nk_cal_from_HS(
                         enks_local[ispin], wfn_local[ispin], k_local, collinear_part_index=ispin)
-            elif self.spinor_mode == 'nc':
-                enks_local = enks_raw[band_indices, :]
-                wfn_local = wfn_raw[:, band_indices, :]
-                vnks_local = self._vel_nk_cal_from_HS(enks_local, wfn_local, k_local)
             else:
-                # spinor_mode == 'none'
-                enks_local = enks_raw[band_indices, :]
-                wfn_local = wfn_raw[:, band_indices, :]
                 vnks_local = self._vel_nk_cal_from_HS(enks_local, wfn_local, k_local)
         else:
             if self.spinor_mode == 'collinear':
@@ -330,11 +310,7 @@ class _DispersionMixin:
         kpt_cart_local = split_into_rank(kpt_cart, 0, self.rank, self.rank_size)
         self.dispersion_select_index = np.arange(0, self.norbs, dtype="int64")
         if kpt_cart_local.size > 0:            
-            enks_local, _ = self._elec_cal_torch(kpt_cart_local)
-            if self.spinor_mode in ['none', 'nc']:
-                enks_local = enks_local[self.dispersion_select_index, :]
-            elif self.spinor_mode == 'collinear':
-                enks_local = np.stack((enks_local[self.dispersion_select_index], enks_local[self.dispersion_select_index+self.norbs]), axis=0)
+            enks_local = band_energies(self, kpt_cart_local, self.dispersion_select_index)
         else:
             if self.spinor_mode in ['none', 'nc']:
                 enks_local = np.empty((len(self.dispersion_select_index), 0))
@@ -373,7 +349,7 @@ class _DispersionMixin:
             k_grid_ibz_local = split_into_rank(k_grid_ibz, 0, self.rank, self.rank_size)
             if k_grid_ibz_local.size > 0:
                 # enks_local: # shape if collinear (2*norbs, nks_local), else (norbs, nks_local)
-                enks_local, _ = self._elec_cal_torch(k_grid_ibz_local)
+                enks_local = electron_energies(self, k_grid_ibz_local)
             else:
                 if self.spinor_mode == 'collinear':
                     enks_local = np.empty((2*self.norbs, 0))
@@ -446,6 +422,11 @@ class _DispersionMixin:
                                 ))
                         print("=" * 100)
             
+                # Every q rank must apply the same carrier-dependent energy window.
+                self.efermi = self.comm.bcast(self.efermi, root=0)
+
+            # The external q path is evaluated point by point, without q integration.
+            self.weight_q = None
             k_grid_fbz = self._get_monkhorst_pack(self.k_size)
             nks_fbz = len(k_grid_fbz)
             if self.spinor_mode == 'none':
@@ -457,7 +438,7 @@ class _DispersionMixin:
             if self.rank == 0:
                 print("Outputing phonon spectrum...\n")
                 self._output_spectrum_func('phonon', self.high_symmetry_k_dist, omega_list, spectrum_func)
-                self._output_self_energy_all('phonon', self.high_symmetry_k_vecs, self_energies, omega_list=omega_list)            
+                self._output_self_energy('phonon', self.high_symmetry_k_vecs, self_energies, omega_list=omega_list)
         elif self.disp_lambda:
             k_grid_ibz, self.weight_k, k_grid_fbz, _ = self._get_ir_reciprocal_mesh(self.k_size, auxiliary_info=True)
             nks_fbz = len(k_grid_fbz)
@@ -467,7 +448,7 @@ class _DispersionMixin:
             k_grid_ibz_local = split_into_rank(k_grid_ibz, 0, self.rank, self.rank_size)
             if k_grid_ibz_local.size > 0:
                 # enks_local: # shape if collinear (2*norbs, nks_local), else (norbs, nks_local)
-                enks_local, _ = self._elec_cal_torch(k_grid_ibz_local)
+                enks_local = electron_energies(self, k_grid_ibz_local)
             else:
                 if self.spinor_mode == 'collinear':
                     enks_local = np.empty((2*self.norbs, 0))

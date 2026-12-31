@@ -1,6 +1,7 @@
 """Ordinary and transport-weighted EPC spectral functions."""
 
 from mpi4py import MPI
+from qtrans.calculator.electrons import band_states, point_states
 from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
@@ -75,9 +76,7 @@ class _TransportSpectrumMixin:
         k_grid_all = np.split(k_grid, indices_or_sections=split_sections, axis=0)
         if k_grid_all[self.rank].size > 0:            
             # eigen: (norbs, nk_local) eigen_vecs: (nk_local, norbs, norbs)
-            eigen, eigen_vecs = self._elec_cal_torch(k_grid_all[self.rank])
-            eigen = eigen[self.bands_indices,:]
-            eigen_vecs = eigen_vecs[:, self.bands_indices, :]
+            eigen, eigen_vecs = band_states(self, k_grid_all[self.rank], self.bands_indices)
             vnks = self._vel_nk_cal_from_HS(eigen, eigen_vecs, k_grid_all[self.rank]) # (nk_split, nbands, 3)
             delta_nks = w0gauss((eigen - self.efermi) * self.inv_smeark) * self.inv_smeark
             fermi_speed = np.einsum('knl, nk->l', vnks * vnks, delta_nks)
@@ -110,9 +109,7 @@ class _TransportSpectrumMixin:
                 phase_k = np.exp(QTcts.JTWOPI*np.sum(self.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
                 for iq, q in enumerate(q_grid):
                     kpq = k+q
-                    eig_kpq, eigen_vecs_kpq = self._elec_cal_torch(kpq) # (norbs, 1), (1, norbs, norbs)
-                    eig_kpq = eig_kpq[self.bands_indices, 0] # (nbands, )
-                    wave_kpq = eigen_vecs_kpq[0, self.bands_indices, :] # (nbands, norbs)
+                    eig_kpq, wave_kpq = point_states(self, kpq, self.bands_indices)
                     emkq_match_table = np.abs(eig_kpq - self.efermi) < self.e_thr
                     if not emkq_match_table.any():
                         continue
@@ -224,9 +221,7 @@ class _TransportSpectrumMixin:
         k_grid_all = np.split(k_grid, indices_or_sections=split_sections, axis=0)
         if k_grid_all[self.rank].size > 0:            
             # eigen: (norbs, nk_local) eigen_vecs: (nk_local, norbs, norbs)
-            eigen, eigen_vecs = self._elec_cal_torch(k_grid_all[self.rank])
-            eigen = eigen[self.bands_indices,:]
-            eigen_vecs = eigen_vecs[:, self.bands_indices, :]
+            eigen, eigen_vecs = band_states(self, k_grid_all[self.rank], self.bands_indices)
             vnks = self._vel_nk_cal_from_HS(eigen, eigen_vecs, k_grid_all[self.rank]) # (nk_split, nbands, 3)
             delta_nks = w0gauss((eigen - self.efermi) * self.inv_smeark) * self.inv_smeark
             fermi_speed = np.einsum('knl, nk->l', vnks * vnks, delta_nks)
@@ -259,9 +254,7 @@ class _TransportSpectrumMixin:
                 phase_k = np.exp(QTcts.JTWOPI*np.sum(self.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
                 for iq, q in enumerate(q_grid):
                     kpq = k+q
-                    eig_kpq, eigen_vecs_kpq = self._elec_cal_torch(kpq) # (norbs, 1), (1, norbs, norbs)
-                    eig_kpq = eig_kpq[self.bands_indices, 0] # (nbands, )
-                    wave_kpq = eigen_vecs_kpq[0, self.bands_indices, :] # (nbands, norbs)
+                    eig_kpq, wave_kpq = point_states(self, kpq, self.bands_indices)
                     emkq_match_table = np.abs(eig_kpq - self.efermi) < self.e_thr
                     if not emkq_match_table.any():
                         continue
@@ -383,9 +376,7 @@ class _TransportSpectrumMixin:
                 phase_k = np.exp(QTcts.JTWOPI*np.sum(self.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
                 for iq, q in enumerate(q_grid_local):
                     kpq = k+q
-                    eig_kpq, eigen_vecs_kpq = self._elec_cal_torch(kpq) # (norbs, 1), (1, norbs, norbs)
-                    eig_kpq = eig_kpq[self.bands_indices, 0] # (nbands, )
-                    wave_kpq = eigen_vecs_kpq[0, self.bands_indices, :] # (nbands, norbs)
+                    eig_kpq, wave_kpq = point_states(self, kpq, self.bands_indices)
                     emkq_match_table = np.abs(eig_kpq - self.efermi) < self.e_thr
                     if not emkq_match_table.any():
                         continue
@@ -537,9 +528,7 @@ class _TransportSpectrumMixin:
                 phase_k = np.exp(QTcts.JTWOPI * (self.nbr_shift_of_cell_sc @ k)) # shape: (ncells,)
                 for iq, q in enumerate(q_grid_local):
                     kpq = k+q
-                    eig_kpq, eigen_vecs_kpq = self._elec_cal_torch(kpq) # (norbs, 1), (1, norbs, norbs)
-                    eig_kpq = eig_kpq[self.bands_indices, 0] # (nbands, )
-                    wave_kpq = eigen_vecs_kpq[0, self.bands_indices, :] # (nbands, norbs)
+                    eig_kpq, wave_kpq = point_states(self, kpq, self.bands_indices)
                     emkq_match_table = np.abs(eig_kpq - self.efermi) < self.e_thr
                     if not emkq_match_table.any():
                         continue
@@ -661,9 +650,7 @@ class _TransportSpectrumMixin:
                     kpq = k+q
                     freq = freq_grid[iq]
                     eigen_vec_phon = phon_vecs[iq]
-                    eig_kpq, eigen_vecs_kpq = self._elec_cal_torch(kpq) # (2*norbs, 1), (1, 2*norbs, norbs)
-                    eig_kpq = np.stack((eig_kpq[self.bands_indices, 0], eig_kpq[self.bands_indices+self.norbs, 0]), axis=0)
-                    wave_kpq = np.stack((eigen_vecs_kpq[0, self.bands_indices], eigen_vecs_kpq[0, self.bands_indices+self.norbs]), axis=0)
+                    eig_kpq, wave_kpq = point_states(self, kpq, self.bands_indices)
                     emkq_match_table = (eig_kpq >= efocus_threshold[0]) & (eig_kpq <= efocus_threshold[1])
                     if not emkq_match_table.any():
                         continue
@@ -801,9 +788,7 @@ class _TransportSpectrumMixin:
                     kpq = k+q
                     freq = freq_grid[iq]
                     phvec_wap = phvec_waps_all[iq] # shape (nbranches, natoms, 3)
-                    eig_kpq, eigen_vecs_kpq = self._elec_cal_torch(kpq) # (2*norbs, 1), (1, 2*norbs, norbs)
-                    eig_kpq = np.stack((eig_kpq[self.bands_indices, 0], eig_kpq[self.bands_indices+self.norbs, 0]), axis=0)
-                    wave_kpq = np.stack((eigen_vecs_kpq[0, self.bands_indices], eigen_vecs_kpq[0, self.bands_indices+self.norbs]), axis=0)
+                    eig_kpq, wave_kpq = point_states(self, kpq, self.bands_indices)
                     emkq_match_table = (eig_kpq >= efocus_threshold[0]) & (eig_kpq <= efocus_threshold[1])
                     if not emkq_match_table.any():
                         continue

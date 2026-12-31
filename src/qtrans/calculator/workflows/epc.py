@@ -28,21 +28,25 @@ class _EPCPlotMixin:
         hsk_path_vecs_all = np.split(self.high_symmetry_k_vecs, indices_or_sections=split_sections, axis=0)
         if hsk_path_vecs_all[self.rank].size > 0:
             hsk_path_vecs = hsk_path_vecs_all[self.rank]
-            # shape: if collinear (2, nqs_local, nbands_ini, nbands_fin, nbranches), else (nqs_local, nbands_ini, nbands_fin, nbranches)
-            if self.read_sparse_grad_mat:
-                epcs_local = self.epc_cal_path(self.epc_path_fix_k, hsk_path_vecs, self.dispersion_select_index[0], self.dispersion_select_index[1], do_symm=True, is_sparse=True)
-            else:
-                epcs_local = self.epc_cal_path(self.epc_path_fix_k, hsk_path_vecs, self.dispersion_select_index[0], self.dispersion_select_index[1], do_symm=True)
+            # Reuse the same signed frequencies when writing deformation
+            # potentials. Rank zero need not solve the whole phonon path again.
+            prepared = self._prepare_epc_path(hsk_path_vecs, nbands_ini, self.read_sparse_grad_mat)
+            freq_local = prepared[0]
+            epcs_local = self.epc_cal_path(
+                self.epc_path_fix_k, hsk_path_vecs, *self.dispersion_select_index,
+                do_symm=True, is_sparse=self.read_sparse_grad_mat, _prepared=prepared)
+            del prepared
         else:
-            hsk_path_vecs = np.empty((0, 3))
+            freq_local = np.empty((0, nbranches))
             if self.spinor_mode == 'collinear':
                 epcs_local = np.empty((2, 0, nbands_ini, nbands_fin, nbranches))
             else:
                 epcs_local = np.empty((0, nbands_ini, nbands_fin, nbranches))
+        freq_all = gather_to_rank_root(freq_local, self.comm)
         epcs_all = gather_to_rank_root(epcs_local, self.comm)
         if self.rank == 0:
             epcs = np.concatenate(epcs_all, axis=-4)
-            self._output_dispersion(epcs, 'epc')
+            self._output_dispersion(epcs, 'epc', epc_frequencies=np.concatenate(freq_all))
 
     def _epc_cal_on_grid(self):
         """Calculate EPC |g(k,q)| with k on IBZ and q on full FBZ grid.

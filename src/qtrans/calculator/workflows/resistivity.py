@@ -1,6 +1,7 @@
 """Phonon-limited resistivity calculation workflow."""
 
 from mpi4py import MPI
+from qtrans.calculator.electrons import band_energies
 from qtrans.core.constants import QTcts
 from qtrans.numerics.distributions import bose_weight
 import numpy as np
@@ -67,18 +68,10 @@ class _ResistivityMixin:
             split_sections[i%self.rank_size] += 1
         split_sections = np.cumsum(split_sections, axis=0)
         irr_k_grid_all = np.split(irr_k_grid, indices_or_sections=split_sections, axis=0)
-        if irr_k_grid_all[self.rank].size > 0:            
-            # eigen: (norbs, nk_local) eigen_vecs: (nk_local, norbs, norbs)
-            enks_local, _ = self._elec_cal_torch(irr_k_grid_all[self.rank])
-            if self.spinor_mode == 'collinear':
-                enks_local = np.concatenate((enks_local[self.bands_indices], enks_local[self.bands_indices+self.norbs]), axis=0)
-            else:
-                enks_local = enks_local[self.bands_indices]
-        else:
-            if self.spinor_mode == 'collinear':
-                enks_local = np.empty((2*nbands, 0))
-            else:
-                enks_local = np.empty((nbands, 0))
+        local_grid = irr_k_grid_all[self.rank]
+        enks_local = band_energies(self, local_grid, self.bands_indices)
+        if self.spinor_mode == 'collinear':
+            enks_local = enks_local.reshape(2 * nbands, len(local_grid))
         if self.rank == 0:
             enks_all = [None] * self.rank_size
         else:

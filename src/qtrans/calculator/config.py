@@ -109,6 +109,11 @@ class _ConfigMixin:
             )
 
         self._set('read_sparse_grad_mat',   validate_bool,         'advanced', 5021)
+        self.electron_solver = str(self.electron_solver).strip().lower()
+        if self.electron_solver not in ('auto', 'legacy'):
+            raise InputParameterError(5035, 'advanced', 'electron_solver',
+                                      "Expected 'auto' or 'legacy'.")
+        log(f"Electronic solver: {self.electron_solver}.\n", rank=self.rank)
         self._set('k_batch_mem',             validate_positive_int, 'advanced', 5033)
         self._set('epc_cache_mem', validate_non_negative_int,      'advanced', 5034)
         self._set('soc_switch',             validate_bool,         'advanced', 5022)

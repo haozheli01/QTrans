@@ -4,6 +4,7 @@ This module is called only by the conductivity/mobility sparse guard in
 ``scattering.py``.  Other transport physics keeps its established path.
 """
 
+from qtrans.calculator.electrons import electron_states
 from qtrans.calculator.epc_projection import SparseProjector
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
@@ -253,10 +254,9 @@ def scattering_rate_sparse_none_batched(calculator, k_grid, q_grid,
                         selected = np.arange(len(kpq), dtype=int)
                     if not selected.size:
                         continue
-                    eig_raw, wave_raw = calculator._elec_cal_torch(kpq[selected])
-                    eig_kpq = np.ascontiguousarray(eig_raw[band_indice, :].T)
-                    wave_kpq = np.ascontiguousarray(wave_raw[:, band_indice, :])
-                    del eig_raw, wave_raw
+                    eig_raw, wave_raw = electron_states(calculator, kpq[selected], band_indice)
+                    eig_kpq = np.ascontiguousarray(eig_raw.T)
+                    wave_kpq = np.ascontiguousarray(wave_raw)
                     mask_kpq = _inside_window(eig_kpq, threshold, is_metal,
                                               calculator.is_hole)
                     matches = np.ascontiguousarray(np.stack([

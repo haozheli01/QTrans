@@ -1,5 +1,6 @@
-"""Mechanically extracted QTrans methods."""
+"""Electronic states and band layouts shared across calculator workflows."""
 
+from qtrans.numerics.electronic import solve_scalar, transformed_eigh
 from qtrans.data.basis import basis_def_dicts
 from qtrans.numerics.sparse import build_reciprocal_from_sparseMat
 from qtrans.numerics.sparse import build_reciprocal_from_sparseMat_collinear_split
@@ -10,8 +11,80 @@ import numpy as np
 import torch
 
 
+def electron_states(calculator, k_grid, bands=None, *, values_only=False):
+    """Request compact band axes, supporting existing one-argument providers."""
+    if isinstance(calculator, _ElectronMixin):
+        return calculator._elec_cal_torch(k_grid, bands=bands, values_only=values_only)
+    energy, waves = calculator._elec_cal_torch(k_grid)
+    if bands is not None:
+        energy = energy[bands]
+        if not values_only:
+            waves = waves[:, bands]
+    return energy, None if values_only else waves
+
+
+def electron_energies(calculator, k_grid, bands=None):
+    return electron_states(calculator, k_grid, bands, values_only=True)[0]
+
+
+def band_energies(calculator, k_grid, bands):
+    if calculator.spinor_mode != 'collinear':
+        return electron_energies(calculator, k_grid, bands)
+    bands = np.asarray(bands)
+    e = electron_energies(calculator, k_grid, np.concatenate((bands, bands + calculator.norbs)))
+    return np.stack(np.split(e, 2))
+
+
+def band_states(calculator, k_grid, bands):
+    """Select the same physical band numbers for each collinear spin."""
+    if calculator.spinor_mode != 'collinear':
+        return electron_states(calculator, k_grid, bands)
+    bands = np.asarray(bands)
+    indices = np.concatenate((bands, bands + calculator.norbs))
+    e, v = electron_states(calculator, k_grid, indices)
+    return np.stack(np.split(e, 2)), np.stack(np.split(v, 2, axis=1))
+
+
+def point_states(calculator, point, bands):
+    """Single-k states with the singleton k axis removed."""
+    e, v = band_states(calculator, point, bands)
+    return e[..., 0], v[..., 0, :, :]
+
+
 class _ElectronMixin:
-    def _elec_cal_torch(self, k_grid):
+    def _elec_cal_torch(self, k_grid, *, bands=None, values_only=False):
+        """Preserve the original full-band API and flattened spin ordering."""
+        points = np.asarray(k_grid, dtype=np.float64).reshape(-1, 3)
+        count = self.norbs * (2 if self.spinor_mode == 'collinear' else 1)
+        full = bands is None
+        if full:
+            bands = np.arange(count)
+        else:
+            bands = np.asarray(bands)
+            if bands.ndim != 1 or (bands.size and bands.dtype.kind not in 'iu'):
+                raise ValueError('Expected one-dimensional integer band indices.')
+            if np.any(bands < 0) or np.any(bands >= count):
+                raise IndexError('Electronic band index out of range.')
+            bands = bands.astype(np.intp, copy=False)
+        if not np.isfinite(points).all():
+            raise ValueError('Electronic k points must be finite.')
+        if (len(points) and len(bands) and
+                (getattr(self, 'electron_solver', 'auto') == 'legacy'
+                 or self.spinor_mode != 'none'
+                 or self.graph_data.H_cell.dtype != np.float64
+                 or self.graph_data.S_cell.dtype != np.float64)):
+            e, v = self._elec_cal_legacy(points)
+            if full:
+                return e, None if values_only else v
+            return e[bands], None if values_only else v[:, bands]
+        energies = np.empty((len(bands), len(points)))
+        waves = None if values_only else np.empty(
+            (len(points), len(bands), self.norbs), dtype=np.complex128)
+        if len(points) and len(bands):
+            solve_scalar(self, points, bands, values_only, energies, waves)
+        return energies, waves
+
+    def _elec_cal_legacy(self, k_grid):
         k_vec = k_grid.reshape(-1, 3)
         if self.spinor_mode == 'nc':
             eigen = []
@@ -80,16 +153,8 @@ class _ElectronMixin:
                 SK = np.squeeze(SK, axis=0)
                 HK = build_reciprocal_from_sparseMat(self.graph_data.H_cell, k_vec[[ik]], self.graph_data.nbr_shift_of_cell)
                 HK = np.squeeze(HK, axis=0)
-                L = np.linalg.cholesky(SK)
-                L_t = np.transpose(L.conj())
-                L_inv = np.linalg.inv(L)
-                L_t_inv = np.linalg.inv(L_t)
-                Hs_np = np.matmul(np.matmul(L_inv, HK), L_t_inv)
-                Hs = torch.from_numpy(Hs_np).to(torch.complex128).contiguous()
-                w, v = torch.linalg.eigh(Hs)
-                # The first eigen value is related to the v[:, 0]
-                v = np.matmul(L_t_inv, v.numpy())
-                eigen.append(w.numpy())
+                w, v = transformed_eigh(HK, SK)
+                eigen.append(w)
                 eigen_vecs.append(v)
             eigen = np.swapaxes(np.array(eigen), 0, 1) # (norbs, nks)
             eigen_vecs = np.array(eigen_vecs) # (nks, norbs, norbs)
