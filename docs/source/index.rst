@@ -13,6 +13,7 @@ A Python package for calculating **Q**\ uasiparticle **Trans**\ port properties.
 News
 ----
 
+* **December 31, 2026** — :doc:`QTrans 1.1.0 <release_notes>` adds a shared electronic solver for band, spectral, transport and superconductivity calculations.
 * **November 21, 2026:** The first release of QTrans is now available!
 
 .. toctree::
