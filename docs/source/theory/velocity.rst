@@ -7,7 +7,7 @@ Electronic Velocity
 **QTrans** evaluates electronic band velocities analytically from the
 real-space Hamiltonian and overlap matrices in an atomic orbital basis.
 These velocities enter the :ref:`conductivity <theory_conductivity>` and
-:ref:`transport spectral function <theory_resistivity>` calculations.
+:ref:`transport spectral function <theory_transport_spectrum>` calculations.
 
 Group Velocity in a Nonorthogonal Basis
 ---------------------------------------

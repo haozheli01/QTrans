@@ -134,8 +134,7 @@ calculator_default_parameters:Dict[str, Dict[str, Any]] = {
         'fbd_effective_mass': 1.0,
         'fbd_exp_bandgap': 0.0,
     },
-    'resistivity': {
-        'ziman_nc': -9999.9,
+    'transport_spectrum': {
         'omega_range': [0, 100], # meV
         'omega_step': 0.01,  # meV
     },

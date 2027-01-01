@@ -3,6 +3,9 @@
 from types import MappingProxyType
 
 
+CONDUCTIVITY_MODES = ("conductivity", "resistivity")
+
+
 CALCULATION_MODES = MappingProxyType(
     {
         "band": "plot_band",
@@ -15,6 +18,7 @@ CALCULATION_MODES = MappingProxyType(
         "phonon": "plot_phonon",
         "pomega": "pomega_cal",
         "resistivity": "resistivity_cal",
+        "transport_spectrum": "transport_spectrum_cal",
         "superconductivity": "superconductivity_cal",
     }
 )

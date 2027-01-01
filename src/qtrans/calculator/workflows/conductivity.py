@@ -2,6 +2,7 @@
 """Conductivity and mobility calculation-mode entry point."""
 
 from qtrans.calculator.electrons import electron_energies
+from qtrans.calculator.registry import CONDUCTIVITY_MODES
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import log
 from qtrans.numerics.random import random_cauchy
@@ -33,7 +34,7 @@ class _ConductivityMixin:
         # define basic dimensions of k/q-grid
         k_grid_ibz, self.weight_k, k_grid_fbz, grid2ir_idx = self._get_ir_reciprocal_mesh(self.k_size, auxiliary_info=True)
         self.ir_indices, rot_indices, all_rots_cart, ibz_to_fbz, ibz_to_fbz_index = self._build_kpoint_mappings(self.k_size, return_index = True)
-        sparse_none = (self.cal_mode == 'conductivity' and self.spinor_mode == 'none'
+        sparse_none = (self.cal_mode in CONDUCTIVITY_MODES and self.spinor_mode == 'none'
                        and not self.soc_switch and self.read_sparse_grad_mat
                        and not self.epc_rate_path)
         self._mobility_kpq_energy_ibz = None
@@ -103,14 +104,18 @@ class _ConductivityMixin:
             is_metal = self._get_is_metal(enks, self.efermi)
             if is_metal:
                 print("The system is a metal, we calculate conductivity.")
-            else:
-                print("The system is a insulator, we calculate mobility.")
+            elif self.cal_mode != 'resistivity':
+                print("The system is an insulator, we calculate mobility.")
             ele_data_tmp = [self.efermi, is_metal]
         else:
             ele_data_tmp = None
         del enks_local, enks_all, split_sections, k_grid_local # clean 
         ele_data_tmp = self.comm.bcast(ele_data_tmp, root=0)
         self.efermi, is_metal = ele_data_tmp[0], ele_data_tmp[1]
+
+        if self.cal_mode == 'resistivity' and not is_metal:
+            raise ValueError("Resistivity requires a metal. No band crosses the Fermi level "
+                             "on this mesh. Use conductivity mode for semiconductor mobility.")
 
         # screen out IBZ k-points and corresponding bands really contributing!
         if is_metal:
@@ -215,6 +220,10 @@ class _ConductivityMixin:
                 unique_kpts = None
             unique_kpts = self.comm.bcast(unique_kpts, root=0)
 
+        if self.cal_mode == 'resistivity' and not len(unique_kpts):
+            raise ValueError("No active k points for resistivity. Check bands_indices, "
+                             "over_band_edge and the k mesh.")
+
         if sparse_none:
             if self.rank == 0:
                 reason = validate_commensurate_lookup(
@@ -260,7 +269,9 @@ class _ConductivityMixin:
             self._mobility_q_prepartitioned = True
         self._print_mesh_mpi_check(nks_fbz, nks_ibz, nks_ibz_usefull, n_q_fbz)
         # Pre-compute unit conversion factors used repeatedly in ERTA/IBTE
-        _sigma_unit = 1.0 / (self.volume_uc * nks_fbz) / (QTcts.HARTREEtoOHM * QTcts.BOHRtoM)
+        # In 2D volume_uc is an area in Bohr^2, so the response is in S.
+        length_unit = 1.0 if self.system_2D else QTcts.BOHRtoM
+        _sigma_unit = 1.0 / (self.volume_uc * nks_fbz) / (QTcts.HARTREEtoOHM * length_unit)
         _mob_unit_base = QTcts.EV * self.inv_cell / nks_fbz / (QTcts.HBAR_EV * QTcts.BOHRtoCM)
 
         if is_metal:
@@ -301,9 +312,10 @@ class _ConductivityMixin:
                 self.efermi, all_rots_cart, ibz_to_fbz, k_index_local,
                 _sigma_unit, _mob_unit_base, is_metal=True)
 
+            sigma = sigma_serta
             if self.mob_level == 'ibte':
                 scat_kwargs = dict(scat_channel_local=scat_channel_local)
-                self._run_ibte_iterations(
+                sigma = self._run_ibte_iterations(
                     F_0_local, eigen_local, vnks_local, rate_useful,
                     k_grid_local, nbands, nks_ibz_usefull, self.efermi,
                     all_rots_cart, ibz_to_fbz, k_index_local,
@@ -378,3 +390,4 @@ class _ConductivityMixin:
                     carrier_density=self.carrier_density, inv_cell=self.inv_cell,
                     **scat_kwargs)
         print_peak_memeory(self.comm, self.rank)
+        return sigma if is_metal else None

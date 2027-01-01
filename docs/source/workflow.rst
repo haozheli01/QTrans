@@ -211,9 +211,10 @@ Typical choices are:
   see :ref:`tutorial-epc-path`.
 * ``conductivity`` for conductivity and mobility;
   see :ref:`tutorial-conductivity`.
-* ``resistivity`` and ``superconductivity`` for metallic transport and
-  superconducting properties; see :doc:`tutorials/resist` and
-  :ref:`tutorial-superconductivity`.
+* ``resistivity`` for metallic resistivity tensors and ``transport_spectrum``
+  for Eliashberg transport spectra. See :doc:`tutorials/resist`.
+* ``superconductivity`` for superconducting properties.
+  See :ref:`tutorial-superconductivity`.
 * ``breakdown`` for intrinsic dielectric breakdown;
   see :doc:`tutorials/breakdown`.
 

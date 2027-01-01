@@ -133,7 +133,7 @@ class ProjectionTest(unittest.TestCase):
     def test_spinor_transport_spectra_against_dense(self):
         from qtrans.calculator.epc import _EPCMixin
 
-        c = Model('resistivity')
+        c = Model('transport_spectrum')
         c.spinor_mode, c.soc_switch = 'nc', True
         c.cell_cut_list, c.quadrupole_correction = [0, 1], False
         c._epc_cal_element = _EPCMixin._epc_cal_element.__get__(c)
@@ -154,7 +154,7 @@ class ProjectionTest(unittest.TestCase):
 
     def test_transport_spectra(self):
         for collinear in (False, True):
-            c = Model('resistivity', collinear)
+            c = Model('transport_spectrum', collinear)
             if collinear:
                 method = c.transport_eliashberg_function_cal_epc_iso_collinear_sparse
                 dos = [1.5, 2.]

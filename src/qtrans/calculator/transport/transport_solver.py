@@ -3,6 +3,7 @@
 from mpi4py import MPI
 from qtrans.calculator.electrons import band_states
 from qtrans.core.timing import section, timed
+from qtrans.calculator.registry import CONDUCTIVITY_MODES
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
 from qtrans.io.filesystem import ensure_shared_directory
@@ -22,7 +23,7 @@ class _TransportSolverMixin:
             raise ValueError(f"Invalid rate array shape {shape}; expected [nbands, nks] with positive sizes.")
         nbands, nks = (int(size) for size in shape)
 
-        if self.cal_mode == 'conductivity':
+        if self.cal_mode in CONDUCTIVITY_MODES:
             if self.magnetic_type == 'collinear':
                 rate_shape = (2, nbands, nks)
                 expected_columns = 7
@@ -431,11 +432,12 @@ class _TransportSolverMixin:
             print(' ' * 32 + 'Energy Relaxation Time Approximation')
             print('=' * 100)
             primary = sigma_serta if is_metal else mobility_serta
-            primary_label = 'Conductivity(Siemens/m)' if is_metal else 'Mobility(cm^2/V/s)'
+            unit = "Siemens" if self.system_2D else "Siemens/m"
+            primary_label = f'Conductivity({unit})' if is_metal else 'Mobility(cm^2/V/s)'
             seebeck_label = 'Seebeck coefficient(V/K)' if is_metal else 'Seebeck(Volt/Kelvin)'
             if is_collinear:
                 for ispin in range(2):
-                    p_label = f"Conductivity[spin-{ispin+1}](Siemens/m)" if is_metal else f"Mobility[spin-{ispin+1}](cm^2/V/s)"
+                    p_label = f"Conductivity[spin-{ispin+1}]({unit})" if is_metal else f"Mobility[spin-{ispin+1}](cm^2/V/s)"
                     s_label = f"Seebeck coefficient[spin-{ispin+1}](V/K)" if is_metal else f"Seebeck[spin-{ispin+1}](Volt/Kelvin)"
                     print(f"{p_label}      x                y                z")
                     print('            x            {:12.4e}      {:12.4e}      {:12.4e}'.format(*primary[ispin][0]))
@@ -476,7 +478,7 @@ class _TransportSolverMixin:
         conv_in = sigma_serta.copy() if is_metal else mobility_serta.copy()
 
         cycle = 0
-        error = QTcts.TENPP6
+        error = np.inf
         while error > self.ibte_error and cycle < self.ibte_cycle:
             cycle += 1
             sigma_temp = np.zeros(shape_33)
@@ -554,11 +556,12 @@ class _TransportSolverMixin:
                 print('Iteration number: {:>4d}'.format(cycle))
                 print('=' * 100)
                 primary = sigma_out if is_metal else mobility_out
-                primary_label = 'Conductivity(Siemens/m)' if is_metal else 'Mobility(cm^2/V/s)'
+                unit = "Siemens" if self.system_2D else "Siemens/m"
+                primary_label = f'Conductivity({unit})' if is_metal else 'Mobility(cm^2/V/s)'
                 seebeck_label = 'Seebeck coefficient(V/K)' if is_metal else 'Seebeck(Volt/Kelvin)'
                 if is_collinear:
                     for ispin in range(2):
-                        p_label = f"Conductivity[spin-{ispin+1}](Siemens/m)" if is_metal else f"Mobility[spin-{ispin+1}](cm^2/V/s)"
+                        p_label = f"Conductivity[spin-{ispin+1}]({unit})" if is_metal else f"Mobility[spin-{ispin+1}](cm^2/V/s)"
                         s_label = f"Seebeck coefficient[spin-{ispin+1}](V/K)" if is_metal else f"Seebeck[spin-{ispin+1}](Volt/Kelvin)"
                         print(f"{p_label}      x                y                z")
                         print('            x            {:12.4e}      {:12.4e}      {:12.4e}'.format(*primary[ispin][0]))
@@ -589,6 +592,10 @@ class _TransportSolverMixin:
             else:
                 print(' ' * 18 + f"Warning: reached max iteration {self.ibte_cycle} with error = {error:.4e}")
             print('=' * 100)
+
+        if self.cal_mode == 'resistivity' and not error <= self.ibte_error:
+            raise RuntimeError("IBTE did not converge. No resistivity tensor was computed.")
+        return conv_in
 
     @timed("Electron")
     def _compute_eigen_velocity_local(self, k_grid_local:np.ndarray, nbands:int):

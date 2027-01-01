@@ -144,9 +144,8 @@ class InputParameterError(Exception):
     5214: The 'ibte_error' in <conductivity> block must be a positive number.
     5215: The 'ibte_cycle' in <conductivity> block must be a positive integer.
     5216: ...
-    5221: The 'ziman_nc' in <resistivity> block must be a number.
-    5222: The 'omega_range' in <resistivity> block must be a list of 2 numbers.
-    5223: The 'omega_step' in <resistivity> block must be a positive number.
+    5222: The 'omega_range' in <transport_spectrum> block must be a list of 2 numbers.
+    5223: The 'omega_step' in <transport_spectrum> block must be a positive number.
     5224: ...
     5241: The 'mus' in <superconductivity> block must be a list of 3 numbers.
     5242: The superconductivity frequency bounds must be finite, satisfy 0 <= min < max, and produce a nonempty grid.

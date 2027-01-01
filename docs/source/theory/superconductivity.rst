@@ -44,7 +44,7 @@ The corresponding energy linewidth parameter is
     \delta(\omega-\omega_{\mathbf{q}b}).
 
 This normalization agrees with the ordinary Eliashberg spectral function
-in :ref:`theory_resistivity`. The dimensionless electron–phonon coupling
+in :ref:`theory_transport_spectrum`. The dimensionless electron–phonon coupling
 constant is
 
 .. math::

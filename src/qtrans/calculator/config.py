@@ -2,9 +2,10 @@
 
 from fractions import Fraction
 
+from mpi4py import MPI
 from phonopy.structure.atoms import atom_data
 from qtrans.core.timing import section, timed
-from qtrans.calculator.registry import CALCULATION_MODES
+from qtrans.calculator.registry import CALCULATION_MODES, CONDUCTIVITY_MODES
 from qtrans.calculator.spectra.self_energy_modes import validate_mode_configuration
 from qtrans.config import copy_configuration
 from qtrans.core.constants import QTcts
@@ -584,17 +585,11 @@ class _ConfigMixin:
         if self.spinor_mode == 'collinear':
             self.ncarrier = self.ncarrier / 2.0
 
-    def _initial_resistivity(self):
-        """
-        Initialize resistivity block.
-        """
-        self._set('ziman_nc',    validate_num,          'resistivity', 5221)
-        self._set('omega_range', validate_numpy_array,  'resistivity', 5222, (2, ), float)
-        self._set('omega_step',  validate_positive_num, 'resistivity', 5223)
-
+    def _initial_transport_spectrum(self):
+        self._set('omega_range', validate_numpy_array, 'transport_spectrum', 5222, (2,), float)
+        self._set('omega_step', validate_positive_num, 'transport_spectrum', 5223)
         self.omega_range *= QTcts.MEVtoHARTREE
         self.omega_step *= QTcts.MEVtoHARTREE
-        self.ziman_nc /= self.volume_uc
 
     def _initial_superconductivity(self):
         """
@@ -817,6 +812,9 @@ class _ConfigMixin:
             config.pop('advanced')
 
         self._parse_input_basic(config=config)
+        # These workflows use collective operations even in single-process API runs.
+        if self.comm is None and self.cal_mode in (*CONDUCTIVITY_MODES, 'transport_spectrum'):
+            self.comm = MPI.COMM_SELF
         self._initial_basic()
         config.pop('basic')
 
@@ -856,9 +854,15 @@ class _ConfigMixin:
             config.pop('transport', 0)
             config.pop('breakdown', 0)
 
-        elif self.cal_mode == 'conductivity':
+        elif self.cal_mode in CONDUCTIVITY_MODES:
             if self.rank == 0:
-                print_banner('Conductivity Calculation')
+                print_banner(f'{self.cal_mode.capitalize()} Calculation')
+            if self.cal_mode == 'resistivity' and 'resistivity' in config:
+                config.pop('resistivity')
+                log("Warning: ignoring the obsolete resistivity block (including ziman_nc). "
+                    "Set mob_level in conductivity. For a2f.dat use cal_mode: transport_spectrum "
+                    "and move omega_range and omega_step to the transport_spectrum block.",
+                    rank=self.rank)
             self._parse_input_optional(config=config, block_name='transport')
             self._init_scattering_blocks(config)
             self._initial_transport()
@@ -893,16 +897,16 @@ class _ConfigMixin:
             config.pop('transport', 0)
             config.pop('pomega', 0)
 
-        elif self.cal_mode == 'resistivity':
+        elif self.cal_mode == 'transport_spectrum':
             if self.rank == 0:
-                print_banner('Resistivity Calculation')
+                print_banner('Transport Spectrum Calculation')
             self._parse_input_optional(config=config, block_name='transport')
             self._init_scattering_blocks(config)
             self._initial_transport()
-            self._parse_input_optional(config=config, block_name='resistivity')
-            self._initial_resistivity()
+            self._parse_input_optional(config=config, block_name='transport_spectrum')
+            self._initial_transport_spectrum()
             config.pop('transport', 0)
-            config.pop('resistivity', 0)
+            config.pop('transport_spectrum', 0)
 
         elif self.cal_mode == 'band':
             if self.rank == 0:

@@ -3,6 +3,7 @@
 from mpi4py import MPI
 from qtrans.calculator.electrons import window_states
 from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
+from qtrans.calculator.registry import CONDUCTIVITY_MODES
 from qtrans.core.constants import QTcts
 from qtrans.core.timing import section
 from qtrans.core.logging import time_logger
@@ -251,7 +252,7 @@ class _ScatteringMixin:
             (nbands, nks_local, nbranches).
         """
 
-        if (self.cal_mode == 'conductivity' and self.spinor_mode == 'none'
+        if (self.cal_mode in CONDUCTIVITY_MODES and self.spinor_mode == 'none'
                 and not self.soc_switch and self.read_sparse_grad_mat):
             from qtrans.calculator.transport.mobility_sparse import scattering_rate_sparse_none_batched
             return scattering_rate_sparse_none_batched(

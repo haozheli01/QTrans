@@ -5,6 +5,7 @@ from mpi4py import MPI
 from pymatgen.core.periodic_table import Element
 from pymatgen.core.structure import Structure
 from qtrans.calculator.electrons import band_energies, band_states
+from qtrans.calculator.registry import CONDUCTIVITY_MODES
 from qtrans.core.constants import QTcts
 from qtrans.core.timing import section, timed
 from qtrans.core.batch import get_k_batch_size
@@ -227,7 +228,7 @@ class _TransportCommonMixin:
         apply_correction_for_qs = None
         if q_grid_local.size > 0:
             use_q_batch = (
-                self.cal_mode == 'conductivity'
+                self.cal_mode in CONDUCTIVITY_MODES
                 and self.spinor_mode == 'none' and not self.soc_switch
                 and self.magnetic_type == 'none' and self.read_sparse_grad_mat
                 and self.LRC_taylor_order == 0)
@@ -257,7 +258,7 @@ class _TransportCommonMixin:
         if self.cal_mode == 'pomega':
             # The phase-space sum consumes only electronic energies at k and k+q.
             return band_energies(self, k_grid_local, band_indice), None, None, None
-        if (self.cal_mode == 'conductivity' and self.spinor_mode == 'none'
+        if (self.cal_mode in CONDUCTIVITY_MODES and self.spinor_mode == 'none'
                 and not self.soc_switch and self.read_sparse_grad_mat):
             nlocal = len(k_grid_local)
             eigen = np.empty((nbands, nlocal))
@@ -278,35 +279,35 @@ class _TransportCommonMixin:
         if k_grid_local.size > 0:
             eigen, eigen_vecs = band_states(self, k_grid_local, band_indice)
             if self.spinor_mode == 'collinear':
-                if self.cal_mode in ('resistivity', 'conductivity'):
+                if self.cal_mode in ('transport_spectrum', *CONDUCTIVITY_MODES):
                     nks_local = len(k_grid_local)
                     vnks = np.zeros((2, nks_local, nbands, 3))
                     for ispin in range(2):
                         vnks[ispin] = self._vel_nk_cal_from_HS(eigen[ispin], eigen_vecs[ispin], k_grid_local, collinear_part_index=ispin)
-                    if self.cal_mode == 'resistivity':
+                    if self.cal_mode == 'transport_spectrum':
                         delta_nks = w0gauss((eigen - band_edge_energy) * self.inv_smeark) * self.inv_smeark
                         vnks_sq = np.square(vnks)
                         fermi_speed = np.empty((2, 3))
                         for s in range(2):
                             fermi_speed[s] = delta_nks[s].T.ravel() @ vnks_sq[s].reshape(-1, 3)
             else:
-                if self.cal_mode in ('resistivity', 'conductivity'):
+                if self.cal_mode in ('transport_spectrum', *CONDUCTIVITY_MODES):
                     vnks = self._vel_nk_cal_from_HS(eigen, eigen_vecs, k_grid_local)
-                    if self.cal_mode == 'resistivity':
+                    if self.cal_mode == 'transport_spectrum':
                         delta_nks = w0gauss((eigen - band_edge_energy) * self.inv_smeark) * self.inv_smeark
                         fermi_speed = delta_nks.T.ravel() @ np.square(vnks).reshape(-1, 3)
         else:
             if self.spinor_mode == 'collinear':
                 eigen, eigen_vecs = np.empty((2, nbands, 0)), np.empty((2, 0, nbands, self.norbs))
-                if self.cal_mode in ('resistivity', 'conductivity'):
+                if self.cal_mode in ('transport_spectrum', *CONDUCTIVITY_MODES):
                     vnks = np.empty((2, 0, nbands, 3))
-                if self.cal_mode == 'resistivity':
+                if self.cal_mode == 'transport_spectrum':
                     fermi_speed = np.zeros((2, 3))
             else:
                 eigen, eigen_vecs = np.empty((nbands, 0)), np.empty((0, nbands, self.norbs))
-                if self.cal_mode in ('resistivity', 'conductivity'):
+                if self.cal_mode in ('transport_spectrum', *CONDUCTIVITY_MODES):
                     vnks = np.empty((0, nbands, 3))
-                if self.cal_mode == 'resistivity':
+                if self.cal_mode == 'transport_spectrum':
                     fermi_speed = np.zeros(3)
         return eigen, eigen_vecs, vnks, fermi_speed
 
@@ -316,7 +317,7 @@ class _TransportCommonMixin:
         nks = len(k_grid)
         nbands = len(band_indice)
 
-        if self.cal_mode == 'conductivity':
+        if self.cal_mode in CONDUCTIVITY_MODES:
             if is_metal:
                 # here band_edge_energy is the fermi level of the system.
                 efocus_threshold = [band_edge_energy - self.over_band_edge, band_edge_energy + self.over_band_edge]
@@ -329,7 +330,7 @@ class _TransportCommonMixin:
                 efocus_threshold = [band_edge_energy - self.fbd_erange[1] - self.e_thr, band_edge_energy - self.fbd_erange[0] + self.e_thr]
             else:
                 efocus_threshold = [band_edge_energy + self.fbd_erange[0] - self.e_thr, band_edge_energy + self.fbd_erange[1] + self.e_thr]
-        elif self.cal_mode == 'resistivity':
+        elif self.cal_mode == 'transport_spectrum':
             # here band_edge_energy is the fermi level of the system.
             efocus_threshold = [band_edge_energy - self.e_thr, band_edge_energy + self.e_thr]
         elif self.cal_mode == 'boltzmann':
@@ -343,7 +344,7 @@ class _TransportCommonMixin:
 
         if reduced_type == 'k':
             # q points are parallelized and q grid is split
-            sparse_mobility = (self.cal_mode == 'conductivity' and
+            sparse_mobility = (self.cal_mode in CONDUCTIVITY_MODES and
                                self.spinor_mode == 'none' and not self.soc_switch
                                and self.read_sparse_grad_mat)
             if sparse_mobility and getattr(self, '_mobility_q_prepartitioned', False):
@@ -387,15 +388,15 @@ class _TransportCommonMixin:
             eigen, eigen_vecs, vnks, fermi_speed = self._compute_electron_properties(
                 k_grid_all[self.rank], band_indice, band_edge_energy, nbands)
 
-            if self.cal_mode == 'resistivity':
+            if self.cal_mode == 'transport_spectrum':
                 if self.comm is not None:
                     self.comm.Allreduce(MPI.IN_PLACE, fermi_speed, op=MPI.SUM)
 
-            if self.cal_mode == 'resistivity':
+            if self.cal_mode == 'transport_spectrum':
                 return efocus_threshold, k_grid_all, eigen, eigen_vecs, vnks, q_grid_local, weights_q_local, freq_grid, boson_vecs, fermi_speed
             elif self.cal_mode == 'breakdown':
                 return efocus_threshold, k_grid_all, eigen, eigen_vecs, q_grid_local, weights_q_local, freq_grid, boson_vecs, apply_correction_for_qs
-            elif self.cal_mode == 'conductivity':
+            elif self.cal_mode in CONDUCTIVITY_MODES:
                 return efocus_threshold, k_grid_all, eigen, eigen_vecs, vnks, q_grid_local, weights_q_local, freq_grid, boson_vecs, apply_correction_for_qs
             elif self.cal_mode == 'boltzmann':
                 return efocus_threshold, k_grid_all, eigen, eigen_vecs, q_grid_local, weights_q_local, freq_grid, boson_vecs, apply_correction_for_qs
@@ -427,15 +428,15 @@ class _TransportCommonMixin:
             eigen, eigen_vecs, vnks, fermi_speed = self._compute_electron_properties(
                 k_grid_local, band_indice, band_edge_energy, nbands)
 
-            if self.cal_mode == 'resistivity':
+            if self.cal_mode == 'transport_spectrum':
                 if self.comm is not None:
                     self.comm.Allreduce(MPI.IN_PLACE, fermi_speed, op=MPI.SUM)
 
-            if self.cal_mode == 'resistivity':
+            if self.cal_mode == 'transport_spectrum':
                 return efocus_threshold, k_grid_local, eigen, eigen_vecs, weights_k_local, vnks, q_grid_all, freq_grid, boson_vecs, fermi_speed
             elif self.cal_mode == 'breakdown':
                 return efocus_threshold, k_grid_local, eigen, eigen_vecs, weights_k_local, q_grid_all, freq_grid, boson_vecs, apply_correction_for_qs
-            elif self.cal_mode == 'conductivity':
+            elif self.cal_mode in CONDUCTIVITY_MODES:
                 return efocus_threshold, k_grid_local, eigen, eigen_vecs, weights_k_local, vnks, q_grid_all, freq_grid, boson_vecs, apply_correction_for_qs
             elif self.cal_mode == 'self-energy':
                 return efocus_threshold, k_grid_local, eigen, eigen_vecs, weights_k_local, q_grid_all, freq_grid, boson_vecs, apply_correction_for_qs

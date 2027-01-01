@@ -189,14 +189,16 @@ with the appropriate state-counting weights :math:`w_{\mathbf{k}}` and
     W_{\mathrm{FD}}(x)=\frac{1}{1+\exp(-x)}.
 
 Both satisfy :math:`dW/dx=K(x)`. The electronic DOS workflow uses
-``dos_smear`` and ``dos_gauss_type`` for this search; transport-related
-metallic searches use ``smeark`` and ``gauss_type``.
+``dos_smear`` and ``dos_gauss_type`` for this search. For metallic
+``conductivity`` and ``resistivity``, the search uses the thermal width
+at ``transport.temperature`` and ``gauss_type``. The ``transport_spectrum``
+search uses ``smeark`` and ``gauss_type``.
 
 .. note::
 
     ``gauss_type`` is not a global switch for all delta functions. In the
     current implementation, electron-phonon scattering rates, breakdown
-    energy averages, and the scalar transport spectra used for resistivity
+    energy averages, and the spectra in ``transport_spectrum``
     use Gaussian kernels. Superconducting pairing spectra apply ``gauss_type``
     to the electronic Fermi-surface delta functions, while their
     phonon-energy broadening remains Gaussian. Changing ``gauss_type`` to

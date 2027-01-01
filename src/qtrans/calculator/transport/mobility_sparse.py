@@ -7,6 +7,7 @@ This module is called only by the conductivity/mobility sparse guard in
 
 from qtrans.calculator.electrons import electron_states
 from qtrans.calculator.epc_projection import SparseProjector
+from qtrans.calculator.registry import CONDUCTIVITY_MODES
 from qtrans.core.constants import QTcts
 from qtrans.core.timing import section
 from qtrans.core.logging import time_logger
@@ -164,7 +165,7 @@ def scattering_rate_sparse_none_batched(calculator, k_grid, q_grid,
     mode_resolved = bool(calculator.mode_resolved)
     is_ibte = mob_level == 'ibte'
     use_lr_batch = (
-        calculator.cal_mode == 'conductivity'
+        calculator.cal_mode in CONDUCTIVITY_MODES
         and not is_metal
         and calculator.spinor_mode == 'none'
         and getattr(calculator, 'magnetic_type', None) == 'none'

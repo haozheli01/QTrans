@@ -1,47 +1,60 @@
-"""Phonon-limited resistivity calculation workflow."""
+"""Metallic BTE resistivity and independent transport spectra."""
 
-from mpi4py import MPI
+from pathlib import Path
+
+import numpy as np
+
 from qtrans.calculator.electrons import band_energies
 from qtrans.core.constants import QTcts
-from qtrans.numerics.distributions import bose_weight
-import numpy as np
+from qtrans.core.timing import section
+
+
+def resistivity_tensor(conductivity, system_2D=False):
+    """Invert total conductivity in S/m (3D) or sheet conductance in S (2D)."""
+    sigma = np.asarray(conductivity, dtype=float)
+    if sigma.shape == (2, 3, 3):
+        # Parallel spin channels carry current under the same electric field.
+        sigma = sigma.sum(axis=0)
+    if sigma.shape != (3, 3):
+        raise ValueError("Expected one 3x3 conductivity tensor or two collinear spin tensors.")
+    if system_2D:
+        # The out-of-plane null direction is absent from the sheet response.
+        sigma = sigma[:2, :2]
+    if not np.isfinite(sigma).all() or np.linalg.matrix_rank(sigma) < len(sigma):
+        raise ValueError("Singular or non-finite conductivity. Check the k/q meshes, band "
+                         "selection and scattering rates before computing resistivity.")
+    # 1 ohm m = 1e8 micro-ohm cm. Sheet resistance is already in ohms.
+    rho = np.linalg.inv(sigma) * (1.0 if system_2D else 1.e8)
+    if not np.isfinite(rho).all():
+        raise ValueError("Non-finite resistivity after conductivity inversion.")
+    return rho
 
 
 class _ResistivityMixin:
-    def _get_is_fermi_crossing(self, enks:np.ndarray):
-        """
-        Identify bands that cross the Fermi level.
-
-        Args:
-            enks (np.ndarray): Band energies on a k grid, shape (nbands, nks).
-
-        Returns:
-            np.ndarray: Boolean mask of Fermi-crossing bands, shape (nbands,).
-        """
-        emin = np.min(enks, axis=1)
-        emax = np.max(enks, axis=1)
-        is_fermi_crossing = (emin < self.efermi) & (emax > self.efermi)
-        return is_fermi_crossing
-
     def resistivity_cal(self):
-        """
-        Calculate phonon-limited resistivity from transport Eliashberg spectra.
+        """Use the full-precision metallic conductivity from the selected BTE solver."""
+        with section("conductivity", "conductivity_cal"):
+            sigma = self.conductivity_cal()
+        rho = resistivity_tensor(sigma, self.system_2D)
+        if self.rank == 0:
+            quantity = "Sheet resistance (Ohm/sq)" if self.system_2D else "Resistivity (micro-Ohm cm)"
+            axes = "xy" if self.system_2D else "xyz"
+            label = f"{self.mob_level.upper()} {quantity}"
+            print(f"{label}  (rows and columns: {', '.join(axes)})")
+            for axis, row in zip(axes, rho):
+                print(f"  {axis}  " + "  ".join(f"{x:14.6e}" for x in row))
+            path = Path(self.outdir) / "resistivity.dat"
+            with section("IO", "write_resistivity"):
+                np.savetxt(path, rho, header=f"{label}; rows and columns: {', '.join(axes)}")
+            print(f"Saved {path}")
+        return rho
 
-        The method builds full k/q meshes, determines the Fermi level and Fermi-level
-        DOS, evaluates ordinary and transport Eliashberg functions using either dense
-        or sparse EPC gradients, writes ``a2f.dat`` on rank 0, and prints Ziman-like
-        and Allen-like resistivity estimates in micro-Ohm cm.
-
-        Side Effects:
-            Updates ``self.weight_k``, ``self.weight_q``, ``self.efermi``, and
-            possibly ``self.ziman_nc``. Rank 0 writes ``a2f.dat``.
-        """
-        # Accroding to the formula, we need the full grid for k and q.
+    def transport_spectrum_cal(self):
+        """Compute ordinary and transport Eliashberg spectra on the full mesh."""
         irr_k_grid, self.weight_k, k_grid, _ = self._get_ir_reciprocal_mesh(self.k_size, auxiliary_info=True)
         q_grid = self._get_monkhorst_pack(self.q_size, return_frac=True)
         self.weight_q = np.ones(len(q_grid)) / len(q_grid)
         nks = len(k_grid)
-        nqs = len(q_grid)
         nbands = len(self.bands_indices)
 
         if self.spinor_mode == 'none' or self.spinor_mode == 'collinear':
@@ -101,84 +114,16 @@ class _ResistivityMixin:
             ele_data_tmp = None
         ele_data_tmp = self.comm.bcast(ele_data_tmp, root=0)
         self.efermi, dos_ef = ele_data_tmp
-        # if ziman_nc < 0.0, set it as the number of bands crossing the fermi level.
-        if self.ziman_nc < 0.0:
-            if irr_k_grid_all[self.rank].size > 0:
-                if self.spinor_mode == 'collinear':
-                    is_fermi_crossing = np.vstack([self._get_is_fermi_crossing(enks_local[:nbands]), self._get_is_fermi_crossing(enks_local[nbands:])])
-                else:
-                    is_fermi_crossing = self._get_is_fermi_crossing(enks_local)
-            else:
-                if self.spinor_mode == 'collinear':
-                    is_fermi_crossing =np.zeros((2,nbands), dtype=bool)
-                else:
-                    is_fermi_crossing = np.zeros(nbands, dtype=bool)
-            if self.comm is not None:
-                self.comm.Allreduce(MPI.IN_PLACE, is_fermi_crossing, op=MPI.LOR)
-            self.ziman_nc = np.sum(is_fermi_crossing, axis=-1)
-            if self.rank == 0:
-                if self.spinor_mode == 'collinear':
-                    for ispin in range(2):
-                        print(f"The number of spin-{ispin+1} carriers per unit cell is automatically set to be {self.ziman_nc[ispin]:.4f}.")
-                else:
-                    print("The number of carriers per unit cell is automatically set to be {:.4f}.".format(self.ziman_nc))
-            self.ziman_nc = self.ziman_nc / self.volume_uc        
-        if self.spinor_mode == 'none':
-            self.weight_k = 2.0 / nks
-        else:
-            self.weight_k = 1.0 / nks
-
+        self.weight_k = (2.0 if self.spinor_mode == 'none' else 1.0) / nks
         if self.spinor_mode == 'collinear':
-            # collinear system
-            # a2f, a2f_tr: shape (nomegas,2)
-            if self.read_sparse_grad_mat:
-                omegas, a2f, a2f_tr, fermi_speed = self.transport_eliashberg_function_cal_epc_iso_collinear_sparse(k_grid, q_grid, dos_ef)
-            else:
-                omegas, a2f, a2f_tr, fermi_speed = self.transport_eliashberg_function_cal_epc_iso_collinear_dense(k_grid, q_grid, dos_ef)
-            if self.rank == 0:
-                a2f_io = np.hstack((omegas[:, np.newaxis]*QTcts.HARTREEtoMEV, a2f_tr, a2f))
-                np.savetxt("a2f.dat", a2f_io, fmt="%.10f", delimiter="    ",
-                    header="omega[meV]    a2F_tr_spin1    a2F_tr_spin2    a2F_spin1       a2F_spin2")
-            if self.rank == 0:
-                dist_factor = bose_weight(omegas, self.temperature)
-                for ispin in range(2):
-                    resist_strength = np.sum(omegas * a2f_tr[:,ispin] * dist_factor * (1.0 + dist_factor)) * self.omega_step
-                    ## Way 1: similar with EPW Computer Physics Communications 209 (2016) 116–133
-                    resistance_Ziman = resist_strength * QTcts.FOURPI / self.ziman_nc[ispin] / self.temperature
-                    resistance_Ziman = resistance_Ziman * QTcts.HARTREEtoOHM * QTcts.TENPP6 * QTcts.BOHRtoCM
-
-                    ## Way 2: similar with PHYSICAL REVIEW B 92, 075405 (2015)
-                    resistance_Allen = resist_strength * QTcts.TWOPI * self.volume_uc / self.temperature / dos_ef[ispin] / np.mean(fermi_speed[ispin])**2
-                    resistance_Allen = resistance_Allen * QTcts.HARTREEtoOHM * QTcts.TENPP6 * QTcts.BOHRtoCM
-
-                    print('-'*100)
-                    print(f"Ziman's resistance[spin-{ispin+1}](micro-Ohm*cm) = {resistance_Ziman:12.4e}")
-                    print(f"Allen's resistance[spin-{ispin+1}](micro-Ohm*cm) = {resistance_Allen:12.4e}")
-                print('-'*100)
-            # raise NotImplementedError("Collinear system is not supported now.")
+            spectrum = (self.transport_eliashberg_function_cal_epc_iso_collinear_sparse
+                        if self.read_sparse_grad_mat else self.transport_eliashberg_function_cal_epc_iso_collinear_dense)
+            header = "omega[meV]    a2F_tr_spin1    a2F_tr_spin2    a2F_spin1       a2F_spin2"
         else:
-            # non-magnetic or nc system
-            # a2f, a2f_tr: shape (nomegas, )
-            if self.read_sparse_grad_mat:
-                omegas, a2f, a2f_tr, fermi_speed = self.transport_eliashberg_function_cal_epc_iso_sparse(k_grid, q_grid, dos_ef)
-            else:
-                omegas, a2f, a2f_tr, fermi_speed = self.transport_eliashberg_function_cal_epc_iso_dense(k_grid, q_grid, dos_ef)
-            if self.rank == 0:
-                a2f_io = np.hstack((omegas[:, np.newaxis]*QTcts.HARTREEtoMEV, a2f_tr[:, np.newaxis], a2f[:, np.newaxis]))
-                np.savetxt("a2f.dat", a2f_io, fmt="%.10f", delimiter="    ",
-                    header="omega[meV]    a2F_tr          a2F")
-            if self.rank == 0:
-                dist_factor = bose_weight(omegas, self.temperature)
-                resist_strength = np.sum(omegas * a2f_tr * dist_factor * (1.0 + dist_factor)) * self.omega_step
-                ## Way 1: similar with EPW Computer Physics Communications 209 (2016) 116–133
-                resistance_Ziman = resist_strength * QTcts.FOURPI / self.ziman_nc / self.temperature
-                resistance_Ziman = resistance_Ziman * QTcts.HARTREEtoOHM * QTcts.TENPP6 * QTcts.BOHRtoCM
-
-                ## Way 2: similar with PHYSICAL REVIEW B 92, 075405 (2015)
-                resistance_Allen = resist_strength * QTcts.TWOPI * self.volume_uc / self.temperature / dos_ef / np.mean(fermi_speed)**2
-                resistance_Allen = resistance_Allen * QTcts.HARTREEtoOHM * QTcts.TENPP6 * QTcts.BOHRtoCM
-
-                print('-'*100)
-                print("Ziman's resistance(micro-Ohm*cm) = {:12.4e}".format(resistance_Ziman))
-                print("Allen's resistance(micro-Ohm*cm) = {:12.4e}".format(resistance_Allen))
-                print('-'*100)
+            spectrum = (self.transport_eliashberg_function_cal_epc_iso_sparse
+                        if self.read_sparse_grad_mat else self.transport_eliashberg_function_cal_epc_iso_dense)
+            header = "omega[meV]    a2F_tr          a2F"
+        omegas, a2f, a2f_tr, _ = spectrum(k_grid, q_grid, dos_ef)
+        if self.rank == 0:
+            data = np.column_stack((omegas * QTcts.HARTREEtoMEV, a2f_tr, a2f))
+            np.savetxt(Path(self.outdir) / "a2f.dat", data, fmt="%.10f", delimiter="    ", header=header)
