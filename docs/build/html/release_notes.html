@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Release Notes &mdash; QTrans 1.1.0 documentation</title>
+  <title>Release Notes &mdash; QTrans 1.2.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=6a604523" />
@@ -18,7 +18,7 @@
     <link rel="canonical" href="https://haozheli01.github.io/QTrans/release_notes.html" />
       <script src="_static/jquery.js?v=5d32c60e"></script>
       <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="_static/documentation_options.js?v=fc837d61"></script>
+      <script src="_static/documentation_options.js?v=6efca38a"></script>
       <script src="_static/doctools.js?v=fd6eb6e6"></script>
       <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="_static/design-tabs.js?v=fcb327ea"></script>
@@ -56,6 +56,7 @@
 <li class="toctree-l1"><a class="reference internal" href="tutorials.html">Tutorials</a></li>
 <li class="toctree-l1"><a class="reference internal" href="input_keywords.html">Input Keywords</a></li>
 <li class="toctree-l1 current"><a class="current reference internal" href="#">Release Notes</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#january-1-2027">1.2.0 (January 1, 2027)</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#december-31-2026">1.1.0 (December 31, 2026)</a></li>
 </ul>
 </li>
@@ -87,6 +88,21 @@
              
   <section id="release-notes">
 <h1>Release Notes<a class="headerlink" href="#release-notes" title="Link to this heading"></a></h1>
+<section id="january-1-2027">
+<h2>1.2.0 (January 1, 2027)<a class="headerlink" href="#january-1-2027" title="Link to this heading"></a></h2>
+<ul class="simple">
+<li><p><strong>Sparse EPC correction.</strong> Some 1.1.0 calculations with noncollinear
+magnetism or SOC could misread complex sparse gradients. If your results
+may be affected, recompute the EPC matrix elements and regenerate any
+dependent restart files before reusing them.</p></li>
+<li><p>The automatic electronic solver now supports collinear and spinor
+calculations. <a class="reference internal" href="keywords/calculator.html#cal-electron-cache-mem"><span class="std std-ref">electron_cache_mem</span></a> controls
+electronic state reuse per MPI rank. Phonon calculations reuse the
+dynamical matrix setup across q points.</p></li>
+<li><p>The timing log groups stages by caller. <code class="docutils literal notranslate"><span class="pre">time.json</span></code> continues to
+report totals by module and function.</p></li>
+</ul>
+</section>
 <section id="december-31-2026">
 <h2>1.1.0 (December 31, 2026)<a class="headerlink" href="#december-31-2026" title="Link to this heading"></a></h2>
 <ul class="simple">

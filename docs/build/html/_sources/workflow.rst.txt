@@ -238,7 +238,7 @@ module imports, initialization, calculation and the final timing exchange.
 For example, the first ``grad-epc`` step generates supercells during
 ``_initial_grad_epc``, inside initialization.
 
-Each row accumulates all calls to a major function or stage. Times include
+The log groups calls by their parent stage in a tree. Times include
 child calls, external programs and any MPI waits inside that stage. Divide
 the row time by the job wall time to obtain ``PER/%``. Nested rows overlap,
 so their percentages can add up to more than 100%.
@@ -248,9 +248,14 @@ so their percentages can add up to more than 100%.
   the ``RANKS`` processes that executed the stage. ``MAX_RANK`` identifies
   the slowest participant. Its time determines ``PER/%``, its call count
   appears in ``CALLS``, and ``AVG/s`` is its average time per call.
+  The slowest rank can differ between rows, so avoid subtracting their
+  maxima. MPI timings include waiting for other ranks.
+* For batched matrix assembly and diagonalization, ``CALLS`` counts blocks
+  of k or q points.
 
-Rank 0 writes the same statistics at full precision to ``time.json`` in
-``basic.outdir``. Subsequent runs use ``time-1.json``, ``time-2.json`` and
+Rank 0 writes full-precision statistics to ``time.json`` in ``basic.outdir``,
+combining calls to the same module and function across all parents.
+Subsequent runs use ``time-1.json``, ``time-2.json`` and
 so on. Each record in ``timings`` contains the module, function, timings,
 call count and rank statistics. In serial runs both ``max_s`` and ``mean_s``
 equal the cumulative time.
@@ -259,6 +264,36 @@ Caught errors can produce a partial report with ``status`` set to
 ``failed``. Check ``reporting_ranks`` for the number of processes included.
 Startup errors can occur before an output directory is available. In that
 case, consult the log. Abrupt termination may prevent any final report.
+
+.. _electron_cache_stats:
+
+Electronic state statistics
+---------------------------
+
+The ``electronic_states`` timing includes automatic electronic solves and
+state reuse. The ``_solve_phonons`` timing covers dynamical matrix assembly
+and diagonalization. These times overlap the enclosing workflow timings.
+
+With :ref:`electron_cache_mem <cal_electron_cache_mem>` enabled, the
+``ELECTRON STATE CACHE`` summary and the ``electron_cache`` JSON object
+describe the local caches across participating ranks.
+
+* ``requests`` counts selected wavefunction points, including initial and
+  final states. ``hits`` counts resident results and ``duplicates`` counts
+  repeated misses solved once within a batch. Their sum divided by
+  ``requests`` gives ``hit_rate``, or null if there were no requests.
+  ``evictions`` counts displaced wavefunction records.
+* ``energy_lookups`` and ``energy_hits`` count queries and available energy
+  records in the local screening table. ``screened`` counts excluded final
+  points. A point is retained when its energy is unknown or any spin or
+  band could contribute. An extra 1e-7 Hartree margin protects the window
+  boundary. The usual transition tests still apply to retained states.
+  ``inactive`` counts k–q pairs skipped using the initial band mask in
+  the scalar and spinor sparse electron self-energy workflow.
+* Event counts are sums across ranks. ``peak_bytes`` is the largest
+  estimated per-rank storage. Only counters are gathered. High hit rates
+  require repeated points within a rank. They can vary with the mesh,
+  energy window and MPI partition.
 
 .. _epc_cache_stats:
 

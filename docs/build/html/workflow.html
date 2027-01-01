@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Workflow &mdash; QTrans 1.1.0 documentation</title>
+  <title>Workflow &mdash; QTrans 1.2.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=6a604523" />
@@ -18,7 +18,7 @@
     <link rel="canonical" href="https://haozheli01.github.io/QTrans/workflow.html" />
       <script src="_static/jquery.js?v=5d32c60e"></script>
       <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="_static/documentation_options.js?v=fc837d61"></script>
+      <script src="_static/documentation_options.js?v=6efca38a"></script>
       <script src="_static/doctools.js?v=fd6eb6e6"></script>
       <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="_static/design-tabs.js?v=fcb327ea"></script>
@@ -64,6 +64,7 @@
 <li class="toctree-l2"><a class="reference internal" href="#data-passed-to-calculation">Data passed to calculation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#calculation">Calculation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#reading-the-timing-report">Reading the timing report</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#electronic-state-statistics">Electronic state statistics</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#epc-cache-statistics">EPC cache statistics</a></li>
 </ul>
 </li>
@@ -331,7 +332,7 @@ wall time. Timing is automatic. The command-line total includes YAML loading,
 module imports, initialization, calculation and the final timing exchange.
 For example, the first <code class="docutils literal notranslate"><span class="pre">grad-epc</span></code> step generates supercells during
 <code class="docutils literal notranslate"><span class="pre">_initial_grad_epc</span></code>, inside initialization.</p>
-<p>Each row accumulates all calls to a major function or stage. Times include
+<p>The log groups calls by their parent stage in a tree. Times include
 child calls, external programs and any MPI waits inside that stage. Divide
 the row time by the job wall time to obtain <code class="docutils literal notranslate"><span class="pre">PER/%</span></code>. Nested rows overlap,
 so their percentages can add up to more than 100%.</p>
@@ -340,10 +341,15 @@ so their percentages can add up to more than 100%.</p>
 <li><p>In MPI runs, <code class="docutils literal notranslate"><span class="pre">MAX/s</span></code> and <code class="docutils literal notranslate"><span class="pre">MEAN/s</span></code> summarize the cumulative times of
 the <code class="docutils literal notranslate"><span class="pre">RANKS</span></code> processes that executed the stage. <code class="docutils literal notranslate"><span class="pre">MAX_RANK</span></code> identifies
 the slowest participant. Its time determines <code class="docutils literal notranslate"><span class="pre">PER/%</span></code>, its call count
-appears in <code class="docutils literal notranslate"><span class="pre">CALLS</span></code>, and <code class="docutils literal notranslate"><span class="pre">AVG/s</span></code> is its average time per call.</p></li>
+appears in <code class="docutils literal notranslate"><span class="pre">CALLS</span></code>, and <code class="docutils literal notranslate"><span class="pre">AVG/s</span></code> is its average time per call.
+The slowest rank can differ between rows, so avoid subtracting their
+maxima. MPI timings include waiting for other ranks.</p></li>
+<li><p>For batched matrix assembly and diagonalization, <code class="docutils literal notranslate"><span class="pre">CALLS</span></code> counts blocks
+of k or q points.</p></li>
 </ul>
-<p>Rank 0 writes the same statistics at full precision to <code class="docutils literal notranslate"><span class="pre">time.json</span></code> in
-<code class="docutils literal notranslate"><span class="pre">basic.outdir</span></code>. Subsequent runs use <code class="docutils literal notranslate"><span class="pre">time-1.json</span></code>, <code class="docutils literal notranslate"><span class="pre">time-2.json</span></code> and
+<p>Rank 0 writes full-precision statistics to <code class="docutils literal notranslate"><span class="pre">time.json</span></code> in <code class="docutils literal notranslate"><span class="pre">basic.outdir</span></code>,
+combining calls to the same module and function across all parents.
+Subsequent runs use <code class="docutils literal notranslate"><span class="pre">time-1.json</span></code>, <code class="docutils literal notranslate"><span class="pre">time-2.json</span></code> and
 so on. Each record in <code class="docutils literal notranslate"><span class="pre">timings</span></code> contains the module, function, timings,
 call count and rank statistics. In serial runs both <code class="docutils literal notranslate"><span class="pre">max_s</span></code> and <code class="docutils literal notranslate"><span class="pre">mean_s</span></code>
 equal the cumulative time.</p>
@@ -351,6 +357,33 @@ equal the cumulative time.</p>
 <code class="docutils literal notranslate"><span class="pre">failed</span></code>. Check <code class="docutils literal notranslate"><span class="pre">reporting_ranks</span></code> for the number of processes included.
 Startup errors can occur before an output directory is available. In that
 case, consult the log. Abrupt termination may prevent any final report.</p>
+</section>
+<section id="electronic-state-statistics">
+<span id="electron-cache-stats"></span><h2>Electronic state statistics<a class="headerlink" href="#electronic-state-statistics" title="Link to this heading"></a></h2>
+<p>The <code class="docutils literal notranslate"><span class="pre">electronic_states</span></code> timing includes automatic electronic solves and
+state reuse. The <code class="docutils literal notranslate"><span class="pre">_solve_phonons</span></code> timing covers dynamical matrix assembly
+and diagonalization. These times overlap the enclosing workflow timings.</p>
+<p>With <a class="reference internal" href="keywords/calculator.html#cal-electron-cache-mem"><span class="std std-ref">electron_cache_mem</span></a> enabled, the
+<code class="docutils literal notranslate"><span class="pre">ELECTRON</span> <span class="pre">STATE</span> <span class="pre">CACHE</span></code> summary and the <code class="docutils literal notranslate"><span class="pre">electron_cache</span></code> JSON object
+describe the local caches across participating ranks.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">requests</span></code> counts selected wavefunction points, including initial and
+final states. <code class="docutils literal notranslate"><span class="pre">hits</span></code> counts resident results and <code class="docutils literal notranslate"><span class="pre">duplicates</span></code> counts
+repeated misses solved once within a batch. Their sum divided by
+<code class="docutils literal notranslate"><span class="pre">requests</span></code> gives <code class="docutils literal notranslate"><span class="pre">hit_rate</span></code>, or null if there were no requests.
+<code class="docutils literal notranslate"><span class="pre">evictions</span></code> counts displaced wavefunction records.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">energy_lookups</span></code> and <code class="docutils literal notranslate"><span class="pre">energy_hits</span></code> count queries and available energy
+records in the local screening table. <code class="docutils literal notranslate"><span class="pre">screened</span></code> counts excluded final
+points. A point is retained when its energy is unknown or any spin or
+band could contribute. An extra 1e-7 Hartree margin protects the window
+boundary. The usual transition tests still apply to retained states.
+<code class="docutils literal notranslate"><span class="pre">inactive</span></code> counts k–q pairs skipped using the initial band mask in
+the scalar and spinor sparse electron self-energy workflow.</p></li>
+<li><p>Event counts are sums across ranks. <code class="docutils literal notranslate"><span class="pre">peak_bytes</span></code> is the largest
+estimated per-rank storage. Only counters are gathered. High hit rates
+require repeated points within a rank. They can vary with the mesh,
+energy window and MPI partition.</p></li>
+</ul>
 </section>
 <section id="epc-cache-statistics">
 <span id="epc-cache-stats"></span><h2>EPC cache statistics<a class="headerlink" href="#epc-cache-statistics" title="Link to this heading"></a></h2>
