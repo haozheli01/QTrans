@@ -2,6 +2,20 @@
 Release Notes
 ==============
 
+1.2.0 (January 1, 2027)
+-----------------------
+
+* **Sparse EPC correction.** Some 1.1.0 calculations with noncollinear
+  magnetism or SOC could misread complex sparse gradients. If your results
+  may be affected, recompute the EPC matrix elements and regenerate any
+  dependent restart files before reusing them.
+* The automatic electronic solver now supports collinear and spinor
+  calculations. :ref:`electron_cache_mem <cal_electron_cache_mem>` controls
+  electronic state reuse per MPI rank. Phonon calculations reuse the
+  dynamical matrix setup across q points.
+* The timing log groups stages by caller. ``time.json`` continues to
+  report totals by module and function.
+
 1.1.0 (December 31, 2026)
 -------------------------
 

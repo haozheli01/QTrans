@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "QTrans"
-version = "1.1.0"
+version = "1.2.0"
 description = "Electron-phonon coupling, electron spectral functions, and transport calculations"
 readme = "README.md"
 requires-python = ">=3.9"
