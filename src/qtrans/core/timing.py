@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from time import perf_counter
 
+from qtrans.core.electron_cache import ElectronStats, summarize_electrons
 from qtrans.core.epc_cache import cache_table, summarize_cache
 
 
@@ -116,6 +117,7 @@ class JobTimer:
         self.origin = perf_counter()
         self.records = {}
         self.epc_cache = None
+        self.electron_cache = None
         self.finished = False
 
     def announce(self):
@@ -146,6 +148,9 @@ class JobTimer:
         failures = []
         records = [self.records]
         caches = [self.epc_cache] if self.epc_cache is not None else []
+        if self.electron_cache is not None:
+            caches.append(self.electron_cache.stats)
+            self.electron_cache = None
         if self.ranks > 1 and dispatch:
             message = None if error is None else f"{type(error).__name__}: {error}"
             # Piggyback optional counters on the existing end-of-job exchange.
@@ -165,6 +170,15 @@ class JobTimer:
                       total_s=total, timings=_summarize(records, total))
         hours, remainder = divmod(round(total, 3), 3600)
         minutes, seconds = divmod(remainder, 60)
+        electrons = [s for s in caches if isinstance(s, ElectronStats)]
+        caches = [s for s in caches if not isinstance(s, ElectronStats)]
+        if electrons:
+            data = report['electron_cache'] = summarize_electrons(electrons)
+            print(f"\nELECTRON STATE CACHE ({data['budget_mib']} MiB/rank)\n"
+                  f"Wavefunction requests {data['requests']}, hits {data['hits']}, "
+                  f"batch duplicates {data['duplicates']}, evictions {data['evictions']}\n"
+                  f"Energy hints {data['energy_hits']}/{data['energy_lookups']}, "
+                  f"screened points {data['screened']}, inactive initial rows {data['inactive']}", flush=True)
         if caches:
             report['epc_cache'] = summarize_cache(caches)
             print("\n" + cache_table(report['epc_cache']), flush=True)

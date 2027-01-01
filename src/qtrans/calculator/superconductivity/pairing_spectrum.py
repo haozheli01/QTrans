@@ -3,6 +3,7 @@
 from mpi4py import MPI
 from qtrans.calculator.electrons import electron_states, point_states
 from qtrans.core.timing import timed
+from qtrans.core.electron_cache import window_candidates
 from qtrans.core.constants import QTcts
 from qtrans.core.errors import InputParameterError
 from qtrans.core.logging import log
@@ -83,15 +84,19 @@ def _sparse_epc_q_none_batched(calculator, q, freq, phon_vec_q,
             eig_kpq = eig_block[solve_indices]
         else:
             kpqs = np.ascontiguousarray(k_block + q)
-            eig_raw, wave_raw = electron_states(calculator, kpqs, calculator.bands_indices)
-            eig_block = np.ascontiguousarray(eig_raw.T)
-            ematch_block = np.abs(eig_block - calculator.efermi) < calculator.e_thr
-            valid = np.flatnonzero(np.any(ematch_block, axis=1))
+            candidates = window_candidates(calculator, kpqs, calculator.bands_indices,
+                                           calculator.efermi - calculator.e_thr,
+                                           calculator.efermi + calculator.e_thr)
+            if not len(candidates):
+                continue
+            eig_raw, wave_raw = electron_states(calculator, kpqs[candidates], calculator.bands_indices)
+            active = np.abs(eig_raw.T - calculator.efermi) < calculator.e_thr
+            valid = np.flatnonzero(active.any(axis=1))
             if valid.size == 0:
                 continue
-            solve_indices = valid
-            eig_kpq = eig_block[solve_indices]
-            wave_raw = wave_raw[solve_indices]
+            solve_indices = candidates[valid]
+            eig_kpq = eig_raw.T[valid]
+            wave_raw = wave_raw[valid]
         if kpq_energy_table is not None and grid2ir_idx is not None:
             kpqs = np.ascontiguousarray(k_block[solve_indices] + q)
             _, wave_raw = electron_states(calculator, kpqs, calculator.bands_indices)
@@ -111,7 +116,7 @@ def _sparse_epc_q_none_batched(calculator, q, freq, phon_vec_q,
                 enks_useful[:, start:stop].T[solve_indices])
             enk_batch = np.ascontiguousarray(
                 np.abs(eig_k_batch - calculator.efermi) < calculator.e_thr)
-            ematch_batch = np.ascontiguousarray(ematch_block[solve_indices])
+            ematch_batch = np.ascontiguousarray(np.abs(eig_kpq - calculator.efermi) < calculator.e_thr)
             eig_kpq_batch = np.ascontiguousarray(eig_kpq)
             weights_batch = np.ascontiguousarray(weights_k_useful[start:stop][solve_indices])
             epc_batch = np.zeros((len(solve_indices), nbranches), dtype=np.float64, order='C')
@@ -326,6 +331,9 @@ class _PairingSpectrumMixin:
                 if not enk_match_table.any():
                     continue
                 kpq = k+q
+                if not window_candidates(self, kpq[None], self.bands_indices,
+                                         self.efermi - self.e_thr, self.efermi + self.e_thr).size:
+                    continue
                 eig_kpqs, wave_kpqs = point_states(self, kpq, self.bands_indices)
                 # skip the unmatch loops
                 emkq_match_table = np.abs(eig_kpqs - self.efermi) < self.e_thr
@@ -795,6 +803,9 @@ class _PairingSpectrumMixin:
                 for iq, q in enumerate(q_grid_local):
                     freq = freq_grid[iq]
                     kpq = k+q
+                    if not window_candidates(self, kpq[None], self.bands_indices,
+                                             self.efermi - self.e_thr, self.efermi + self.e_thr).size:
+                        continue
                     eig_kpq, wave_kpq = point_states(self, kpq, self.bands_indices)
                     emkq_match_table = np.abs(eig_kpq - self.efermi) < self.e_thr
                     if not np.any(emkq_match_table):

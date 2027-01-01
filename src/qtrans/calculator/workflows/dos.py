@@ -210,7 +210,7 @@ class _DOSMixin:
         weights_k_all = np.split(self.weight_k, indices_or_sections=split_sections, axis=0)
         if k_grid_all[self.rank].size > 0:            
             # wqvs_local: # shape (nks_local, nbranches)
-            wqvs_local, _ = self._phonon_cal(k_grid_all[self.rank])
+            wqvs_local, _ = self._phonon_cal(k_grid_all[self.rank], values_only=True)
             weights_k_local = weights_k_all[self.rank]
         else:
             weights_k_local = np.empty((0))

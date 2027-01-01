@@ -50,6 +50,7 @@ Blocks
             :ref:`read_sparse_grad_mat <cal_read_sparse_grad_mat>`,
             :ref:`electron_solver <cal_electron_solver>`,
             :ref:`k_batch_mem <cal_k_batch_mem>`,
+            :ref:`electron_cache_mem <cal_electron_cache_mem>`,
             :ref:`epc_cache_mem <cal_epc_cache_mem>`,
             :ref:`soc_switch <cal_soc_switch>`,
             :ref:`magnetic_type <cal_magnetic_type>`,
@@ -339,6 +340,37 @@ advanced block
     limits the optional CSR coefficient cache to half this budget. A single
     k point, returned arrays and eigensolver workspace can require extra
     memory. Initial EPC projections have a separate budget.
+
+:ref:`Back to top <cal_title_keywords>`
+
+.. _cal_electron_cache_mem:
+.. param-card:: electron_cache_mem
+   :options: Non-negative integer (MiB)
+   :default: 32
+   :block: advanced
+
+    Per-rank budget for reusing selected electronic states within a run
+    with :ref:`electron_solver <cal_electron_solver>` set to **auto**.
+    The cache grows on demand. Seven eighths of the budget hold energies
+    and wavefunctions. The remainder holds energy records for screening,
+    including selected bands from an existing Fermi-level calculation.
+    Each store evicts the least recently used records when full.
+    The estimate includes an allowance for metadata. Returned arrays,
+    temporary solver memory and initial EPC projections are separate.
+
+    Reuse requires identical Cartesian coordinates and the same ordered
+    band selection, including spin channels. The cache keeps reciprocal
+    translations distinct. Replacing H, S or the translation array resets
+    the cache. Treat these arrays as immutable during a run.
+
+    Use zero to disable this cache and its energy screening. The existing
+    mesh lookup in supported transport and superconductivity calculations
+    remains available. See :ref:`Electronic state statistics <electron_cache_stats>`.
+
+    .. code-block:: yaml
+
+        advanced:
+          electron_cache_mem: 32
 
 :ref:`Back to top <cal_title_keywords>`
 
@@ -694,6 +726,14 @@ phonon block
     does not identify or convert units. See
     :ref:`Phonon Force Data Preparation <tutorial-phonon-prep>` for the
     workflow and the conversion required for ABACUS-generated force sets.
+
+    QTrans reuses the configured Phonopy dynamical matrix across q points
+    and sizes the temporary blocks for a target of 64 MiB, with at least
+    one point per block. Returned eigenvectors and LAPACK workspace require
+    additional memory. Phonon DOS and ordinary phonon dispersions without
+    eigenvector output use an eigenvalue-only solver. Near zero the full
+    solver preserves the sign of soft modes. EPC calculations retain the
+    phonon eigenvectors.
 
 :ref:`Back to top <cal_title_keywords>`
 

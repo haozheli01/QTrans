@@ -11,6 +11,7 @@ calculator_default_parameters:Dict[str, Dict[str, Any]] = {
         'k_batch_mem': 256,
         'electron_solver': 'auto',
         'epc_cache_mem': 256,
+        'electron_cache_mem': 32,
         'q_split_mode': 'hash-cyclic',
         'soc_switch': False,
         'magnetic_type': 'none',

@@ -1,6 +1,8 @@
 """Electronic states and band layouts shared across calculator workflows."""
 
 from qtrans.numerics.electronic import solve_electronic, transformed_eigh
+from qtrans.core.electron_cache import electron_cache, spin_bands, window_candidates
+from qtrans.core.timing import section
 from qtrans.core.batch import get_k_batch_size
 from qtrans.data.basis import basis_def_dicts
 from qtrans.numerics.sparse import build_reciprocal_from_sparseMat
@@ -31,8 +33,7 @@ def electron_energies(calculator, k_grid, bands=None):
 def band_energies(calculator, k_grid, bands):
     if calculator.spinor_mode != 'collinear':
         return electron_energies(calculator, k_grid, bands)
-    bands = np.asarray(bands)
-    e = electron_energies(calculator, k_grid, np.concatenate((bands, bands + calculator.norbs)))
+    e = electron_energies(calculator, k_grid, spin_bands(calculator, bands))
     return np.stack(np.split(e, 2))
 
 
@@ -40,8 +41,7 @@ def band_states(calculator, k_grid, bands):
     """Select the same physical band numbers for each collinear spin."""
     if calculator.spinor_mode != 'collinear':
         return electron_states(calculator, k_grid, bands)
-    bands = np.asarray(bands)
-    indices = np.concatenate((bands, bands + calculator.norbs))
+    indices = spin_bands(calculator, bands)
     e, v = electron_states(calculator, k_grid, indices)
     return np.stack(np.split(e, 2)), np.stack(np.split(v, 2, axis=1))
 
@@ -66,6 +66,15 @@ def final_states(calculator, k, q_grid, bands):
         energies, waves = band_states(calculator, points, bands)
         for i in range(len(points)):
             yield energies[..., i], waves[..., i, :, :]
+
+
+def window_states(calculator, k, q_grid, bands, lower, upper):
+    """Yield original q indices, omitting only known out-of-window points."""
+    for start in range(0, len(q_grid), 1024):
+        block = q_grid[start:start + 1024]
+        ids = window_candidates(calculator, k + block, bands, lower, upper)
+        for i, state in zip(ids, final_states(calculator, k, block[ids], bands)):
+            yield start + i, state
 
 
 class _ElectronMixin:
@@ -97,7 +106,17 @@ class _ElectronMixin:
         waves = None if values_only else np.empty(
             (len(points), len(bands), self.norbs), dtype=np.complex128)
         if len(points) and len(bands):
-            solve_electronic(self, points, bands, values_only, energies, waves)
+            track = (not full if not values_only else getattr(self, 'bands_indices', None) is not None)
+            cache = electron_cache(self) if track else None
+            with section("Electron", "electronic_states"):
+                if cache is not None and not values_only:
+                    cache.solve(solve_electronic, self, points, bands, energies, waves)
+                else:
+                    solve_electronic(self, points, bands, values_only, energies, waves)
+                    if cache is not None:
+                        # Reuse the Fermi-level calculation without retaining full spectra.
+                        selected = spin_bands(self, self.bands_indices) if full else bands
+                        cache.remember(points, selected, energies[selected] if full else energies)
         return energies, waves
 
     def _elec_cal_legacy(self, k_grid):

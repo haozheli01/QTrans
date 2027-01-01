@@ -14,6 +14,7 @@ from qtrans.numerics.distributions import bose_weight, fermi_weight
 from qtrans.parallel.mpi import allreduce_array_in_place_chunks
 from qtrans.parallel.mpi import iter_bcast_array_by_rank_chunks
 from qtrans.core.batch import get_k_batch_size
+from qtrans.core.electron_cache import window_candidates
 import numpy as np
 
 
@@ -251,7 +252,9 @@ def scattering_rate_sparse_none_batched(calculator, k_grid, q_grid,
                             calculator, eig_active, eig_prefilter, freq,
                             mask_active, threshold, is_metal)
                     else:
-                        selected = np.arange(len(kpq), dtype=int)
+                        lower, upper = (threshold if is_metal else
+                                        (threshold, np.inf) if calculator.is_hole else (-np.inf, threshold))
+                        selected = window_candidates(calculator, kpq, band_indice, lower, upper)
                     if not selected.size:
                         continue
                     eig_raw, wave_raw = electron_states(calculator, kpq[selected], band_indice)

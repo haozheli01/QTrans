@@ -260,6 +260,36 @@ Caught errors can produce a partial report with ``status`` set to
 Startup errors can occur before an output directory is available. In that
 case, consult the log. Abrupt termination may prevent any final report.
 
+.. _electron_cache_stats:
+
+Electronic state statistics
+---------------------------
+
+The ``electronic_states`` timing includes automatic electronic solves and
+state reuse. The ``_solve_phonons`` timing covers dynamical matrix assembly
+and diagonalization. These times overlap the enclosing workflow timings.
+
+With :ref:`electron_cache_mem <cal_electron_cache_mem>` enabled, the
+``ELECTRON STATE CACHE`` summary and the ``electron_cache`` JSON object
+describe the local caches across participating ranks.
+
+* ``requests`` counts selected wavefunction points, including initial and
+  final states. ``hits`` counts resident results and ``duplicates`` counts
+  repeated misses solved once within a batch. Their sum divided by
+  ``requests`` gives ``hit_rate``, or null if there were no requests.
+  ``evictions`` counts displaced wavefunction records.
+* ``energy_lookups`` and ``energy_hits`` count queries and available energy
+  records in the local screening table. ``screened`` counts excluded final
+  points. A point is retained when its energy is unknown or any spin or
+  band could contribute. An extra 1e-7 Hartree margin protects the window
+  boundary. The usual transition tests still apply to retained states.
+  ``inactive`` counts k–q pairs skipped using the initial band mask in
+  the scalar and spinor sparse electron self-energy workflow.
+* Event counts are sums across ranks. ``peak_bytes`` is the largest
+  estimated per-rank storage. Only counters are gathered. High hit rates
+  require repeated points within a rank. They can vary with the mesh,
+  energy window and MPI partition.
+
 .. _epc_cache_stats:
 
 EPC cache statistics

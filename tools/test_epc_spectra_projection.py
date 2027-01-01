@@ -10,6 +10,8 @@ from qtrans.calculator.epc_projection import SparseProjector
 from qtrans.calculator.spectra import spectrum
 from qtrans.calculator.superconductivity import pairing_spectrum as pairing
 from qtrans.extensions import prepare_sparse_grad_cache
+from qtrans.core.electron_cache import electron_cache
+from qtrans.core.timing import JobTimer
 
 
 class Model:
@@ -161,6 +163,28 @@ class SpectraTest(unittest.TestCase):
                     self.assertTrue(calls.called)
                 self.assertTrue(np.any(ref))
                 np.testing.assert_allclose(actual, ref, rtol=1e-12, atol=1e-12)
+
+    def test_screened_pairing_preserves_original_indices(self):
+        c = Model()
+        c.graph_data = SimpleNamespace(pos=c.graph_data.pos, H_cell=None, S_cell=None,
+                                       nbr_shift_of_cell=None)
+        c._timer = JobTimer(None)
+        c.electron_cache_mem = 1
+        c.gauss_type = 0
+        grad = prepare_sparse_grad_cache(c.grad_mat)
+        q = c.q[0]
+        phases = np.exp(2j*np.pi*(c.nbr_shift_of_cell_sc @ c.k.T))
+        args = c, q, c.freq[0], c.vec[0], c.k, c.eigen, c.waves, c.weight_k, phases
+        expected = pairing._sparse_epc_q_none_batched(*args, grad_cache=grad)
+        energies, _ = c._elec_cal_torch(c.k + q)
+        cache = electron_cache(c)
+        cache.remember(c.k + q, c.bands_indices, energies)
+        with patch.object(c, '_elec_cal_torch', wraps=c._elec_cal_torch) as solve:
+            actual = pairing._sparse_epc_q_none_batched(*args, grad_cache=grad)
+        self.assertEqual(cache.stats.screened, 1)
+        np.testing.assert_array_equal(solve.call_args.args[0], (c.k + q)[[0, 2]])
+        self.assertTrue(np.any(expected))
+        np.testing.assert_allclose(actual, expected, rtol=1.e-12, atol=1.e-12)
 
     def test_lambda_scalar(self):
         c = Model()

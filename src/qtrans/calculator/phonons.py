@@ -1,53 +1,72 @@
-"""Mechanically extracted QTrans methods."""
+"""Shared phonon solver for fractional q coordinates."""
+
+import numpy as np
 
 from qtrans.core.constants import QTcts
-import numpy as np
+from qtrans.core.timing import timed
+
+
+# Limit temporary complex matrices independently of the requested output.
+_WORK_BYTES = 64 * 1024**2
 
 
 class _PhononKernelMixin:
-    def _phonon_cal(self, q_grid):
-        q_grid = q_grid.reshape(-1, 3)
-        dynmat_array = np.array([self.phonon.get_dynamical_matrix_at_q(q) for q in q_grid])
-        eigvals, eigvecs = np.linalg.eigh(dynmat_array) # eigvals: (nq, nbranches), eigvecs: (nq, nbranches, nbranches)
-        phon_vecs = np.transpose(eigvecs, (0, 2, 1)) # shape: (nq, nbranches, nbranches)
-        freq_grid = np.sqrt(np.abs(eigvals.real)) * np.sign(eigvals.real) * QTcts.PHONOPYtoHARTREE # shape: (nq, nbranches)
-        return freq_grid, phon_vecs
+    def _phonon_cal(self, q_grid, *, values_only=False):
+        return self._solve_phonons(q_grid, values_only=values_only, batch=False)
 
     def _phonon_cal_q_batch(self, q_grid):
-        """Build at most 4096 dynamical matrices using one Phonopy object.
+        # Keep the established conductivity backend. For other callers use
+        # dm.run, including at Gamma where NAC can rotate degenerate vectors.
+        return self._solve_phonons(q_grid, values_only=False, batch=True)
 
-        Used for metallic conductivity and semiconductor mobility under the
-        nonmagnetic, no-SOC, sparse order-0 guard.  The configured
-        DynamicalMatrix retains its NAC parameters
-        and Gonze dataset between blocks.  With no nac_q_direction argument,
-        the Gamma-point behavior matches the existing scalar call.
-        """
-        from phonopy.harmonic.dynamical_matrix import run_dynamical_matrix_solver_c
+    @timed("Phonon")
+    def _solve_phonons(self, q_grid, *, values_only, batch):
+        points = np.ascontiguousarray(np.asarray(q_grid, dtype=float).reshape(-1, 3))
+        n = 3 * self.natoms
+        freq = np.empty((len(points), n))
+        vectors = None if values_only else np.empty((len(points), n, n), complex)
+        if not len(points):
+            return freq, vectors
 
-        q_grid = np.ascontiguousarray(np.asarray(q_grid, dtype=float).reshape(-1, 3))
-        nbranches = 3 * self.natoms
-        freq_grid = np.empty((len(q_grid), nbranches), dtype=float)
-        phon_vecs = np.empty((len(q_grid), nbranches, nbranches), dtype=np.complex128)
-        if not len(q_grid):
-            return freq_grid, phon_vecs
-
-        # force_constants/nac_params setters normally initialize this object.
-        # Initialize once if needed, never once per q or per block.
-        dynamical_matrix = self.phonon.dynamical_matrix
-        if dynamical_matrix is None:
+        # Phonopy setters prepare a new object when force constants or NAC
+        # change. Reuse it within the call, including its Gonze dataset.
+        dm = getattr(self.phonon, 'dynamical_matrix', None)
+        if dm is None and hasattr(self.phonon, '_set_dynamical_matrix'):
             self.phonon._set_dynamical_matrix()
-            dynamical_matrix = self.phonon.dynamical_matrix
-        if dynamical_matrix is None:
-            raise RuntimeError('Phonopy dynamical matrix has not yet been built.')
-
-        for start in range(0, len(q_grid), 4096):
-            stop = min(start + 4096, len(q_grid))
-            dynmat_block = run_dynamical_matrix_solver_c(
-                dynamical_matrix, q_grid[start:stop])
-            eigvals, eigvecs = np.linalg.eigh(dynmat_block)
-            freq_grid[start:stop] = (
-                np.sqrt(np.abs(eigvals.real)) * np.sign(eigvals.real)
-                * QTcts.PHONOPYtoHARTREE)
-            phon_vecs[start:stop] = np.transpose(eigvecs, (0, 2, 1))
-            del dynmat_block, eigvals, eigvecs
-        return freq_grid, phon_vecs
+            dm = self.phonon.dynamical_matrix
+        solver = None
+        if batch and dm is not None:
+            try:
+                from phonopy.harmonic.dynamical_matrix import run_dynamical_matrix_solver_c as solver
+            except ImportError:
+                pass
+        reuse = callable(getattr(dm, 'run', None)) and hasattr(type(dm), 'dynamical_matrix')
+        width = max(1, min(4096, _WORK_BYTES // (16 * n * n * (1 if values_only else 2))))
+        for start in range(0, len(points), width):
+            block = points[start:start + width]
+            if solver is not None:
+                matrices = solver(dm, block)
+            else:
+                matrices = np.empty((len(block), n, n), complex)
+                for i, q in enumerate(block):
+                    if reuse:
+                        dm.run(q)
+                        # Copy before run() can overwrite the same buffer.
+                        matrices[i] = dm.dynamical_matrix
+                    else:
+                        matrices[i] = self.phonon.get_dynamical_matrix_at_q(q)
+            if values_only:
+                w = np.linalg.eigvalsh(matrices)
+                # sqrt amplifies roundoff around zero. Preserve the original
+                # signed acoustic/soft modes without clipping imaginary ones.
+                scale = np.max(np.abs(w), axis=1)
+                weak = np.min(np.abs(w), axis=1) <= np.sqrt(np.finfo(float).eps) * scale
+                for i in np.flatnonzero(weak):
+                    w[i] = np.linalg.eigh(matrices[i])[0]
+            else:
+                w, v = np.linalg.eigh(matrices)
+                vectors[start:start + len(block)] = v.swapaxes(1, 2)
+                del v
+            del matrices
+            freq[start:start + len(block)] = np.sqrt(np.abs(w)) * np.sign(w) * QTcts.PHONOPYtoHARTREE
+        return freq, vectors

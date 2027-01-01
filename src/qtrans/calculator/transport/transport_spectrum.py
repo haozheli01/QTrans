@@ -1,7 +1,7 @@
 """Ordinary and transport-weighted EPC spectral functions."""
 
 from mpi4py import MPI
-from qtrans.calculator.electrons import band_states, final_states, point_states
+from qtrans.calculator.electrons import band_states, window_states
 from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
@@ -107,9 +107,11 @@ class _TransportSpectrumMixin:
                     continue
                 vnk = vnks_recv[ik]
                 phase_k = np.exp(QTcts.JTWOPI*np.sum(self.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
-                for iq, q in enumerate(q_grid):
-                    kpq = k+q
-                    eig_kpq, wave_kpq = point_states(self, kpq, self.bands_indices)
+                states = window_states(self, k, q_grid, self.bands_indices,
+                                       self.efermi - self.e_thr, self.efermi + self.e_thr)
+                for iq, (eig_kpq, wave_kpq) in states:
+                    q = q_grid[iq]
+                    kpq = k + q
                     emkq_match_table = np.abs(eig_kpq - self.efermi) < self.e_thr
                     if not emkq_match_table.any():
                         continue
@@ -252,9 +254,11 @@ class _TransportSpectrumMixin:
                     continue
                 vnk = vnks_recv[ik]
                 phase_k = np.exp(QTcts.JTWOPI*np.sum(self.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
-                for iq, q in enumerate(q_grid):
-                    kpq = k+q
-                    eig_kpq, wave_kpq = point_states(self, kpq, self.bands_indices)
+                states = window_states(self, k, q_grid, self.bands_indices,
+                                       self.efermi - self.e_thr, self.efermi + self.e_thr)
+                for iq, (eig_kpq, wave_kpq) in states:
+                    q = q_grid[iq]
+                    kpq = k + q
                     emkq_match_table = np.abs(eig_kpq - self.efermi) < self.e_thr
                     if not emkq_match_table.any():
                         continue
@@ -374,8 +378,9 @@ class _TransportSpectrumMixin:
                     continue
                 vnk = vnks_recv[ik]
                 phase_k = np.exp(QTcts.JTWOPI*np.sum(self.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
-                states = final_states(self, k, q_grid_local, self.bands_indices)
-                for iq, (eig_kpq, wave_kpq) in enumerate(states):
+                states = window_states(self, k, q_grid_local, self.bands_indices,
+                                       self.efermi - self.e_thr, self.efermi + self.e_thr)
+                for iq, (eig_kpq, wave_kpq) in states:
                     q = q_grid_local[iq]
                     kpq = k + q
                     emkq_match_table = np.abs(eig_kpq - self.efermi) < self.e_thr
@@ -527,8 +532,9 @@ class _TransportSpectrumMixin:
                 vnk = vnks_recv[ik]
                 # vnk = vnk / np.linalg.norm(vnk, axis=1)[:,None]
                 phase_k = np.exp(QTcts.JTWOPI * (self.nbr_shift_of_cell_sc @ k)) # shape: (ncells,)
-                states = final_states(self, k, q_grid_local, self.bands_indices)
-                for iq, (eig_kpq, wave_kpq) in enumerate(states):
+                states = window_states(self, k, q_grid_local, self.bands_indices,
+                                       self.efermi - self.e_thr, self.efermi + self.e_thr)
+                for iq, (eig_kpq, wave_kpq) in states:
                     q = q_grid_local[iq]
                     kpq = k + q
                     emkq_match_table = np.abs(eig_kpq - self.efermi) < self.e_thr
@@ -648,8 +654,8 @@ class _TransportSpectrumMixin:
                     continue
                 vnk = vnks_recv[:,ik]
                 phase_k = np.exp(QTcts.JTWOPI*np.sum(self.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
-                states = final_states(self, k, q_grid_local, self.bands_indices)
-                for iq, (eig_kpq, wave_kpq) in enumerate(states):
+                states = window_states(self, k, q_grid_local, self.bands_indices, *efocus_threshold)
+                for iq, (eig_kpq, wave_kpq) in states:
                     q = q_grid_local[iq]
                     kpq = k + q
                     freq = freq_grid[iq]
@@ -787,8 +793,8 @@ class _TransportSpectrumMixin:
                     continue
                 vnk = vnks_recv[:,ik]
                 phase_k = np.exp(QTcts.JTWOPI * (self.nbr_shift_of_cell_sc @ k)) # shape: (ncells,)
-                states = final_states(self, k, q_grid_local, self.bands_indices)
-                for iq, (eig_kpq, wave_kpq) in enumerate(states):
+                states = window_states(self, k, q_grid_local, self.bands_indices, *efocus_threshold)
+                for iq, (eig_kpq, wave_kpq) in states:
                     q = q_grid_local[iq]
                     kpq = k + q
                     freq = freq_grid[iq]

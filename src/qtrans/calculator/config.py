@@ -115,6 +115,7 @@ class _ConfigMixin:
                                       "Expected 'auto' or 'legacy'.")
         log(f"Electronic solver: {self.electron_solver}.\n", rank=self.rank)
         self._set('k_batch_mem',             validate_positive_int, 'advanced', 5033)
+        self._set('electron_cache_mem', validate_non_negative_int, 'advanced', 5036)
         self._set('epc_cache_mem', validate_non_negative_int,      'advanced', 5034)
         self._set('soc_switch',             validate_bool,         'advanced', 5022)
         self._set('magnetic_tolerance',     validate_num,          'advanced', 5024)

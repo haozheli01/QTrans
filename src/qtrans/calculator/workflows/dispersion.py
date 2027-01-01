@@ -488,9 +488,11 @@ class _DispersionMixin:
             hsk_path_vecs_all = np.split(self.high_symmetry_k_vecs, indices_or_sections=split_sections, axis=0)
             if hsk_path_vecs_all[self.rank].size > 0:
                 with section("Phonon", "_phonon_cal"):
-                    wqvs_local, phon_vecs_local = self._phonon_cal(hsk_path_vecs_all[self.rank])
+                    wqvs_local, phon_vecs_local = self._phonon_cal(
+                        hsk_path_vecs_all[self.rank], values_only=self.save_eigen_vectors != 'ascii')
                 wqvs_local = wqvs_local[:, self.dispersion_select_index]
-                phon_vecs_local = phon_vecs_local[:, self.dispersion_select_index]
+                if phon_vecs_local is not None:
+                    phon_vecs_local = phon_vecs_local[:, self.dispersion_select_index]
             else:
                 wqvs_local, phon_vecs_local = np.empty((0, nbranches)), np.empty((0, nbranches, self.natoms*3))
             if self.rank == 0:
