@@ -2,7 +2,7 @@
 
 from qtrans.calculator.electrons import final_states, point_states
 from qtrans.extensions.native import has_epc_projection
-from qtrans.core.timing import timed
+from qtrans.core.timing import section, timed
 from qtrans.core.epc_cache import cache_mib, cache_stats
 from qtrans.calculator.epc_projection import DenseProjector, projection_cache, spinor_epc_uncached
 from qtrans.core.constants import QTcts
@@ -45,6 +45,7 @@ class _EPCMixin:
         size = 16 * len(self.nbr_shift_of_cell_sc) * self.norbs * (1 + spins * 3 * self.natoms)
         return cache_mib(self) * 1024**2 // size if size else 0
 
+    @timed("EPC")
     def _prepare_epc_path(self, q_path, nbands_ini, is_sparse):
         """Keep q-dependent phonons and validated CSR pointers local to one path/grid."""
         freq, vectors = self._phonon_cal(q_path)
@@ -56,15 +57,17 @@ class _EPCMixin:
             # Use uncached contractions for large band or cell selections.
             if nbands_ini <= self._epc_path_capacity(spins):
                 gradients = self.grad_mat if collinear else (self.grad_mat,)
-                caches = tuple(projection_cache(g) for g in gradients)
+                with section("EPC", "prepare_gradients"):
+                    caches = tuple(projection_cache(g) for g in gradients)
         return freq, vectors, caches
 
     def _project_epc_initial(self, cache, phase, waves):
         if cache is None:
             return None
-        initial = np.ascontiguousarray(phase[None, :, None] * waves[:, None, :],
-                                       dtype=np.complex128)
-        return epc_project_initial_sparse(cache, initial, self.natoms)
+        with section("EPC", "project_initial_bands"):
+            initial = np.ascontiguousarray(phase[None, :, None] * waves[:, None, :],
+                                           dtype=np.complex128)
+            return epc_project_initial_sparse(cache, initial, self.natoms)
 
     @staticmethod
     def _project_epc_final(projected, phase, waves, phonons, factors):

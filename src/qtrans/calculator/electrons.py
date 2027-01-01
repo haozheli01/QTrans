@@ -98,7 +98,8 @@ class _ElectronMixin:
                 (getattr(self, 'electron_solver', 'auto') == 'legacy'
                  or self.graph_data.H_cell.dtype not in (np.float64, np.complex128)
                  or self.graph_data.S_cell.dtype != np.float64)):
-            e, v = self._elec_cal_legacy(points)
+            with section("Electron", "legacy_solve"):
+                e, v = self._elec_cal_legacy(points)
             if full:
                 return e, None if values_only else v
             return e[bands], None if values_only else v[:, bands]

@@ -11,7 +11,7 @@ from qtrans.calculator.phonons import _PhononKernelMixin
 from qtrans.core.constants import QTcts
 from qtrans.core.electron_cache import electron_cache, window_candidates
 from qtrans.core.errors import InputParameterError
-from qtrans.core.timing import JobTimer
+from qtrans.core.timing import JobTimer, section
 if __package__:
     from .test_electronic import model
 else:
@@ -25,6 +25,22 @@ class ReuseTest(unittest.TestCase):
         self.c.electron_cache_mem = 1
         self.k = np.random.default_rng(21).random((4, 3))
         self.bands = np.array([4, 1, 4])
+
+    def test_electronic_timing_counts_blocks_and_skips_hits(self):
+        timer = self.c._timer
+        with timer.active():
+            band_states(self.c, self.k, self.bands)
+            band_states(self.c, self.k, self.bands)
+        self.assertEqual(timer.records["Electron", "electronic_states"][1], 2)
+        for name in ("assemble_hs", "solve_blocks"):
+            self.assertEqual(timer.records["Electron", name][1], 1)
+
+    def test_serial_collective_helper(self):
+        timer = self.c._timer
+        with timer.active(), section("MPI", "collect"):
+            with section("IO", "write"):
+                pass
+        self.assertEqual(list(timer.records), [("IO", "write")])
 
     def test_copy_order_and_exact_keys(self):
         c, k, b = self.c, self.k, self.bands
@@ -115,9 +131,12 @@ class PhononTest(unittest.TestCase):
         dm = Matrix()
         c.phonon = SimpleNamespace(dynamical_matrix=dm)
         q = np.random.default_rng(33).random((7, 3))
-        with patch('qtrans.calculator.phonons._WORK_BYTES', 576):
+        timer = JobTimer(None)
+        with timer.active(), patch('qtrans.calculator.phonons._WORK_BYTES', 576):
             f, v = c._phonon_cal(q)
         self.assertEqual(dm.calls, 7)
+        for name in ("dynamical_matrices", "diagonalize_blocks"):
+            self.assertEqual(timer.records["Phonon", name][1], 4)
         with patch('numpy.linalg.eigh', wraps=np.linalg.eigh) as fallback:
             only, no_vec = c._phonon_cal(q, values_only=True)
             self.assertEqual(fallback.call_count, len(q))

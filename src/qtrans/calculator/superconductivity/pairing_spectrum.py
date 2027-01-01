@@ -1,8 +1,9 @@
 """EPC pairing spectra and their spectral moments."""
 
+
 from mpi4py import MPI
 from qtrans.calculator.electrons import electron_states, point_states
-from qtrans.core.timing import timed
+from qtrans.core.timing import section, timed
 from qtrans.core.electron_cache import window_candidates
 from qtrans.core.constants import QTcts
 from qtrans.core.errors import InputParameterError
@@ -263,17 +264,19 @@ class _PairingSpectrumMixin:
             self.weight_k *= 2.0
 
         enks_local = enks_local.reshape(nbands_col, nks_local)
-        enks_all = [enks_local] if self.comm is None else self.comm.allgather(enks_local)
-        wave_ks_all = [wave_ks_local] if self.comm is None else self.comm.allgather(wave_ks_local)
+        with section("MPI", "exchange_initial_states"):
+            enks_all = [enks_local] if self.comm is None else self.comm.allgather(enks_local)
+            wave_ks_all = [wave_ks_local] if self.comm is None else self.comm.allgather(wave_ks_local)
         del enks_local, wave_ks_local
 
         enks = np.concatenate(enks_all, axis=-1)    # (nbands, nks) or (2*nbands, nks) for collinear
         wave_ks = np.concatenate(wave_ks_all, axis=-3) # (nks, nbands, norbs) or (2, nks, nbands, norbs) for collinear
-        self.efermi = self._get_fermi_level_metal(enks, self.smeark, self.gauss_type, num_electron_include) + self.fermi_shift
-        is_metal = self._get_is_metal(enks, self.efermi)
-        if not is_metal:
-            raise RuntimeError(f"Error(7001): Superconductivity can only be calculated for metallic systems.")
-        dos_ef = self._get_ef_dos(enks, self.efermi, self.inv_smeark, self.gauss_type)
+        with section("Electron", "fermi_and_dos"):
+            self.efermi = self._get_fermi_level_metal(enks, self.smeark, self.gauss_type, num_electron_include) + self.fermi_shift
+            is_metal = self._get_is_metal(enks, self.efermi)
+            if not is_metal:
+                raise RuntimeError(f"Error(7001): Superconductivity can only be calculated for metallic systems.")
+            dos_ef = self._get_ef_dos(enks, self.efermi, self.inv_smeark, self.gauss_type)
         if self.spinor_mode == 'collinear':
             log("Fermi energy = {:10.6f} eV\nDOS of Fermi level (sum of two spin channels) = {:10.6f}".format(self.efermi * QTcts.HARTREEtoEV, dos_ef / QTcts.HARTREEtoEV), rank=self.rank)
         else:
@@ -308,100 +311,103 @@ class _PairingSpectrumMixin:
             logger = time_logger(nqs_local, 'eliashberg_spectrum_cal_epc_dense')
 
         # calculate electron-phonon coupling strength
-        for iq, q in enumerate(q_grid_local):
-            # phonon spectrum
-            freq = freq_grid[iq]
-            eigen_vec_phon = phon_vecs[iq]
-            # vectorized atomic_phase: matmul instead of element-wise multiply + sum
-            atomic_phase = np.exp(QTcts.JTWOPI * (self.graph_data.pos @ q)) # shape (natoms, )
-            phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
-            # pre-compute valid branches mask (does not depend on k or bands)
-            valid_branches = freq >= self.phonon_frequency_cutoff  # shape (nbranches,)
-            valid_branch_indices = np.where(valid_branches)[0]
-            if len(valid_branch_indices) == 0:
-                if self.rank == 0:
-                    logger.step(iq+1)
-                continue
-            for ik, k in enumerate(k_grid_useful):
-                if self.spinor_mode == 'collinear':
-                    enk_match_table = enk_match_tables[:, :, ik]
-                else:
-                    enk_match_table = enk_match_tables[:, ik]
-                # skip the unmatch loops
-                if not enk_match_table.any():
+        with section("EPC", "pairing_strengths"):
+            for iq, q in enumerate(q_grid_local):
+                # phonon spectrum
+                freq = freq_grid[iq]
+                eigen_vec_phon = phon_vecs[iq]
+                # vectorized atomic_phase: matmul instead of element-wise multiply + sum
+                atomic_phase = np.exp(QTcts.JTWOPI * (self.graph_data.pos @ q)) # shape (natoms, )
+                phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
+                # pre-compute valid branches mask (does not depend on k or bands)
+                valid_branches = freq >= self.phonon_frequency_cutoff  # shape (nbranches,)
+                valid_branch_indices = np.where(valid_branches)[0]
+                if len(valid_branch_indices) == 0:
+                    if self.rank == 0:
+                        logger.step(iq+1)
                     continue
-                kpq = k+q
-                if not window_candidates(self, kpq[None], self.bands_indices,
-                                         self.efermi - self.e_thr, self.efermi + self.e_thr).size:
-                    continue
-                eig_kpqs, wave_kpqs = point_states(self, kpq, self.bands_indices)
-                # skip the unmatch loops
-                emkq_match_table = np.abs(eig_kpqs - self.efermi) < self.e_thr
-                if not emkq_match_table.any():
-                    continue
-                # pre-compute delta_mkq for all bands at k+q
-                delta_mkq_all_bands = w0gauss((eig_kpqs - self.efermi) * self.inv_smeark, self.gauss_type) * self.inv_smeark
-                # use pre-computed phase_k; compute phase_kpq
-                phase_k = phase_k_all[:, ik]
-                phase_kpq = np.exp(QTcts.JTWOPI * (self.nbr_shift_of_cell_sc @ kpq)) # shape: (ncells,)
-                weight_k_ik = weights_k_useful[ik]
-                if self.spinor_mode == 'collinear':
-                    wave_k = wave_ks_useful[:, ik]
-                    for ispin in range(2):
-                        if not enk_match_table[ispin].any():
-                            continue
-                        matched_ibnd = np.where(enk_match_table[ispin])[0]
-                        matched_jbnd = np.where(emkq_match_table[ispin])[0]
+                for ik, k in enumerate(k_grid_useful):
+                    if self.spinor_mode == 'collinear':
+                        enk_match_table = enk_match_tables[:, :, ik]
+                    else:
+                        enk_match_table = enk_match_tables[:, ik]
+                    # skip the unmatch loops
+                    if not enk_match_table.any():
+                        continue
+                    kpq = k+q
+                    if not window_candidates(self, kpq[None], self.bands_indices,
+                                             self.efermi - self.e_thr, self.efermi + self.e_thr).size:
+                        continue
+                    eig_kpqs, wave_kpqs = point_states(self, kpq, self.bands_indices)
+                    # skip the unmatch loops
+                    emkq_match_table = np.abs(eig_kpqs - self.efermi) < self.e_thr
+                    if not emkq_match_table.any():
+                        continue
+                    # pre-compute delta_mkq for all bands at k+q
+                    delta_mkq_all_bands = w0gauss((eig_kpqs - self.efermi) * self.inv_smeark, self.gauss_type) * self.inv_smeark
+                    # use pre-computed phase_k; compute phase_kpq
+                    phase_k = phase_k_all[:, ik]
+                    phase_kpq = np.exp(QTcts.JTWOPI * (self.nbr_shift_of_cell_sc @ kpq)) # shape: (ncells,)
+                    weight_k_ik = weights_k_useful[ik]
+                    if self.spinor_mode == 'collinear':
+                        wave_k = wave_ks_useful[:, ik]
+                        for ispin in range(2):
+                            if not enk_match_table[ispin].any():
+                                continue
+                            matched_ibnd = np.where(enk_match_table[ispin])[0]
+                            matched_jbnd = np.where(emkq_match_table[ispin])[0]
+                            if len(matched_ibnd) == 0 or len(matched_jbnd) == 0:
+                                continue
+                            for ibnd in matched_ibnd:
+                                delta_nk = delta_nk_all[ispin, ibnd, ik]
+                                wave_coe1 = wave_k[ispin, ibnd] # shape: (norbs,)
+                                for jbnd in matched_jbnd:
+                                    delta_mkq = delta_mkq_all_bands[ispin, jbnd]
+                                    weight_factor = delta_nk * delta_mkq * weight_k_ik
+                                    wave_coe2 = wave_kpqs[ispin, jbnd] # shape: (norbs,)
+                                    electronic = projection.pair(
+                                        self.grad_mat[ispin], phase_k, phase_kpq, wave_coe1, wave_coe2)
+                                    tmp1 = np.outer(np.conj(wave_coe2), wave_coe1)
+                                    for ibranch in valid_branch_indices:
+                                        epc = self._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
+                                                                    tmp1, self.grad_mat[ispin], phase_k, phase_kpq, dipole_correction=False, electronic=electronic)
+                                        g2_tmp = (epc * np.conj(epc)).real
+                                        epc_strengths[ispin, iq, ibranch] += g2_tmp * weight_factor
+                    else:
+                        wave_k = wave_ks_useful[ik]
+                        matched_ibnd = np.where(enk_match_table)[0]
+                        matched_jbnd = np.where(emkq_match_table)[0]
                         if len(matched_ibnd) == 0 or len(matched_jbnd) == 0:
                             continue
                         for ibnd in matched_ibnd:
-                            delta_nk = delta_nk_all[ispin, ibnd, ik]
-                            wave_coe1 = wave_k[ispin, ibnd] # shape: (norbs,)
+                            delta_nk = delta_nk_all[ibnd, ik]
+                            wave_coe1 = wave_k[ibnd] # shape: (norbs,)
                             for jbnd in matched_jbnd:
-                                delta_mkq = delta_mkq_all_bands[ispin, jbnd]
+                                delta_mkq = delta_mkq_all_bands[jbnd]
                                 weight_factor = delta_nk * delta_mkq * weight_k_ik
-                                wave_coe2 = wave_kpqs[ispin, jbnd] # shape: (norbs,)
+                                wave_coe2 = wave_kpqs[jbnd] # shape: (norbs,)
                                 electronic = projection.pair(
-                                    self.grad_mat[ispin], phase_k, phase_kpq, wave_coe1, wave_coe2)
+                                    self.grad_mat, phase_k, phase_kpq, wave_coe1, wave_coe2)
                                 tmp1 = np.outer(np.conj(wave_coe2), wave_coe1)
                                 for ibranch in valid_branch_indices:
                                     epc = self._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
-                                                                tmp1, self.grad_mat[ispin], phase_k, phase_kpq, dipole_correction=False, electronic=electronic)
+                                                                tmp1, self.grad_mat, phase_k, phase_kpq, dipole_correction=False, electronic=electronic)
                                     g2_tmp = (epc * np.conj(epc)).real
-                                    epc_strengths[ispin, iq, ibranch] += g2_tmp * weight_factor
-                else:
-                    wave_k = wave_ks_useful[ik]
-                    matched_ibnd = np.where(enk_match_table)[0]
-                    matched_jbnd = np.where(emkq_match_table)[0]
-                    if len(matched_ibnd) == 0 or len(matched_jbnd) == 0:
-                        continue
-                    for ibnd in matched_ibnd:
-                        delta_nk = delta_nk_all[ibnd, ik]
-                        wave_coe1 = wave_k[ibnd] # shape: (norbs,)
-                        for jbnd in matched_jbnd:
-                            delta_mkq = delta_mkq_all_bands[jbnd]
-                            weight_factor = delta_nk * delta_mkq * weight_k_ik
-                            wave_coe2 = wave_kpqs[jbnd] # shape: (norbs,)
-                            electronic = projection.pair(
-                                self.grad_mat, phase_k, phase_kpq, wave_coe1, wave_coe2)
-                            tmp1 = np.outer(np.conj(wave_coe2), wave_coe1)
-                            for ibranch in valid_branch_indices:
-                                epc = self._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
-                                                            tmp1, self.grad_mat, phase_k, phase_kpq, dipole_correction=False, electronic=electronic)
-                                g2_tmp = (epc * np.conj(epc)).real
-                                epc_strengths[iq, ibranch] += g2_tmp * weight_factor
-            if self.rank==0:
-                logger.step(iq+1)
+                                    epc_strengths[iq, ibranch] += g2_tmp * weight_factor
+                if self.rank==0:
+                    logger.step(iq+1)
         # The formula divide by an extra w_qv, but we do not do it here, because it will be eliminated in the a2f calculation.
-        epc_strengths = epc_strengths / dos_ef # shape: (nqs[local], nmodes)
-        delta_omegas = w0gauss(((freq_grid)[None,:,:] - omegas_list[:,None,None]) * self.inv_smearq) * self.inv_smearq # shape: (nomegas, nqs[local], nmodes)
-        if self.spinor_mode == 'collinear':
-            a2f = np.einsum('sqv, wqv->sw', epc_strengths, delta_omegas) * self.weight_q
-        else:
-            a2f = np.einsum('qv, wqv->w', epc_strengths, delta_omegas) / 2.0 * self.weight_q
+        with section("Superconductivity", "integrate_a2f"):
+            epc_strengths = epc_strengths / dos_ef # shape: (nqs[local], nmodes)
+            delta_omegas = w0gauss(((freq_grid)[None,:,:] - omegas_list[:,None,None]) * self.inv_smearq) * self.inv_smearq # shape: (nomegas, nqs[local], nmodes)
+            if self.spinor_mode == 'collinear':
+                a2f = np.einsum('sqv, wqv->sw', epc_strengths, delta_omegas) * self.weight_q
+            else:
+                a2f = np.einsum('qv, wqv->w', epc_strengths, delta_omegas) / 2.0 * self.weight_q
         # The a2f of the whole q is obtained by allreducing the a2f of each process
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
+            with section("MPI", "reduce_a2f"):
+                self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
         print_peak_memeory(self.comm, self.rank)
         return omegas_list, a2f
 
@@ -474,12 +480,13 @@ class _PairingSpectrumMixin:
         epc_restart_path = os.path.join(self.outdir, 'epc_strengths_restart.npz')
         if os.path.isfile(epc_restart_path) and self.epc_restart:
             log("Restart file found: {}. Loading epc_strengths and skipping EPC main loop.".format(epc_restart_path), rank=self.rank)
-            restart_data = np.load(epc_restart_path)
-            epc_strengths = restart_data['epc_strengths']
-            freq_grid_all = restart_data['freq_grid']
-            dos_ef = float(restart_data['dos_ef'])
-            self.efermi = float(restart_data['efermi'])
-            self.weight_q = float(restart_data['weight_q'])
+            with section("IO", "read_epc_restart"):
+                restart_data = np.load(epc_restart_path)
+                epc_strengths = restart_data['epc_strengths']
+                freq_grid_all = restart_data['freq_grid']
+                dos_ef = float(restart_data['dos_ef'])
+                self.efermi = float(restart_data['efermi'])
+                self.weight_q = float(restart_data['weight_q'])
 
             # Reconstruct omegas_list
             omegas_list = _superconductivity_omega_grid(self.omega_range, self.omega_step)
@@ -488,18 +495,19 @@ class _PairingSpectrumMixin:
             nqs = epc_strengths.shape[-2]
             nbranches = epc_strengths.shape[-1]
 
-            if self.spinor_mode == 'collinear':
-                factor = self.weight_q / dos_ef
-            else:
-                factor = self.weight_q / (2.0 * dos_ef)
-            delta_omegas = w0gauss((freq_grid_all[None, :, :] - omegas_list[:, None, None]) * self.inv_smearq) * self.inv_smearq
-            delta_flat = delta_omegas.reshape(nomegas, -1)
-            if self.spinor_mode == 'collinear':
-                epc_flat = epc_strengths.reshape(epc_strengths.shape[0], -1)
-                a2f = (epc_flat @ delta_flat.T) * factor
-            else:
-                epc_flat = epc_strengths.ravel()
-                a2f = (delta_flat @ epc_flat) * factor
+            with section("Superconductivity", "integrate_a2f"):
+                if self.spinor_mode == 'collinear':
+                    factor = self.weight_q / dos_ef
+                else:
+                    factor = self.weight_q / (2.0 * dos_ef)
+                delta_omegas = w0gauss((freq_grid_all[None, :, :] - omegas_list[:, None, None]) * self.inv_smearq) * self.inv_smearq
+                delta_flat = delta_omegas.reshape(nomegas, -1)
+                if self.spinor_mode == 'collinear':
+                    epc_flat = epc_strengths.reshape(epc_strengths.shape[0], -1)
+                    a2f = (epc_flat @ delta_flat.T) * factor
+                else:
+                    epc_flat = epc_strengths.ravel()
+                    a2f = (delta_flat @ epc_flat) * factor
             return omegas_list, a2f
 
         # get the number of included electrons
@@ -563,25 +571,27 @@ class _PairingSpectrumMixin:
             self.weight_k *= 2.0
 
         enks_local = enks_local.reshape(nbands_col, nks_local)
-        enks_all = [enks_local] if self.comm is None else self.comm.allgather(enks_local)
-        if (self.spinor_mode == 'none' and not self.soc_switch):
-            # Avoid mpi4py pickle for the large initial wave table.  The
-            # helper uses bounded typed broadcasts and preserves the
-            # contiguous rank order used by k_grid_all.
-            wave_ks = _bcast_array_by_rank_chunks(wave_ks_local, self.comm)
-            wave_ks_all = None
-        else:
-            wave_ks_all = [wave_ks_local] if self.comm is None else self.comm.allgather(wave_ks_local)
+        with section("MPI", "exchange_initial_states"):
+            enks_all = [enks_local] if self.comm is None else self.comm.allgather(enks_local)
+            if (self.spinor_mode == 'none' and not self.soc_switch):
+                # Avoid mpi4py pickle for the large initial wave table.  The
+                # helper uses bounded typed broadcasts and preserves the
+                # contiguous rank order used by k_grid_all.
+                wave_ks = _bcast_array_by_rank_chunks(wave_ks_local, self.comm)
+                wave_ks_all = None
+            else:
+                wave_ks_all = [wave_ks_local] if self.comm is None else self.comm.allgather(wave_ks_local)
         del enks_local, wave_ks_local
 
         enks = np.concatenate(enks_all, axis=-1)    # (nbands, nks) or (2*nbands, nks) for collinear
         if wave_ks_all is not None:
             wave_ks = np.concatenate(wave_ks_all, axis=-3) # (nks, nbands, norbs) or (2, nks, nbands, norbs) for collinear
-        self.efermi = self._get_fermi_level_metal(enks, self.smeark, self.gauss_type, num_electron_include) + self.fermi_shift
-        is_metal = self._get_is_metal(enks, self.efermi)
-        if not is_metal:
-            raise RuntimeError(f"Error(7001): Superconductivity can only be calculated for metallic systems.")
-        dos_ef = self._get_ef_dos(enks, self.efermi, self.inv_smeark, self.gauss_type)
+        with section("Electron", "fermi_and_dos"):
+            self.efermi = self._get_fermi_level_metal(enks, self.smeark, self.gauss_type, num_electron_include) + self.fermi_shift
+            is_metal = self._get_is_metal(enks, self.efermi)
+            if not is_metal:
+                raise RuntimeError(f"Error(7001): Superconductivity can only be calculated for metallic systems.")
+            dos_ef = self._get_ef_dos(enks, self.efermi, self.inv_smeark, self.gauss_type)
         if self.spinor_mode == 'collinear':
             log("Fermi energy = {:10.6f} eV\nDOS of Fermi level (sum of two spin channels) = {:10.6f}".format(self.efermi * QTcts.HARTREEtoEV, dos_ef / QTcts.HARTREEtoEV), rank=self.rank)
         else:
@@ -639,7 +649,8 @@ class _PairingSpectrumMixin:
                 batch_allowed = False
         if batch_allowed:
             try:
-                grad_cache = prepare_sparse_grad_cache(self.grad_mat)
+                with section("EPC", "prepare_gradients"):
+                    grad_cache = prepare_sparse_grad_cache(self.grad_mat)
             except NativeExtensionUnavailable:
                 # Older installed native libraries have no cache entry point;
                 # the scalar helper below remains numerically equivalent.
@@ -648,16 +659,17 @@ class _PairingSpectrumMixin:
         projector = (SparseProjector(self, self.grad_mat, cache=grad_cache)
                      if grad_cache is not None else None)
         try:
-            # Calculate one q at a time, but bound k+q electronic temporaries.
-            for iq, q in enumerate(q_grid_local):
-                epc_strengths[iq] = _sparse_epc_q_none_batched(
-                    self, q, freq_grid[iq], phon_vecs[iq].reshape(-1, self.natoms, 3),
-                    k_grid_useful, enks_useful, wave_ks_useful,
-                    weights_k_useful, phase_k_all,
-                    kpq_energy_table=kpq_energy_table, grid2ir_idx=grid2ir_idx,
-                    batch_size=1024, grad_cache=grad_cache, projector=projector)
-                if self.rank == 0:
-                    logger.step(iq + 1)
+            with section("EPC", "pairing_strengths"):
+                # Calculate one q at a time, but bound k+q electronic temporaries.
+                for iq, q in enumerate(q_grid_local):
+                    epc_strengths[iq] = _sparse_epc_q_none_batched(
+                        self, q, freq_grid[iq], phon_vecs[iq].reshape(-1, self.natoms, 3),
+                        k_grid_useful, enks_useful, wave_ks_useful,
+                        weights_k_useful, phase_k_all,
+                        kpq_energy_table=kpq_energy_table, grid2ir_idx=grid2ir_idx,
+                        batch_size=1024, grad_cache=grad_cache, projector=projector)
+                    if self.rank == 0:
+                        logger.step(iq + 1)
         finally:
             # SparseGradCache owns references to every CSR ndarray; dropping
             # the capsule invokes its destructor and releases native metadata.
@@ -666,9 +678,10 @@ class _PairingSpectrumMixin:
 
         # === Save epc_strengths for restart ===
         # Gather local epc_strengths and freq_grid from all ranks to rank 0
-        epc_strengths_gathered = gather_to_rank_root(epc_strengths, self.comm, root=0)
-        freq_grid_gathered = gather_to_rank_root(freq_grid, self.comm, root=0)
-        q_indices_gathered = gather_to_rank_root(q_global_indices_local, self.comm, root=0)
+        with section("MPI", "gather_epc_restart"):
+            epc_strengths_gathered = gather_to_rank_root(epc_strengths, self.comm, root=0)
+            freq_grid_gathered = gather_to_rank_root(freq_grid, self.comm, root=0)
+            q_indices_gathered = gather_to_rank_root(q_global_indices_local, self.comm, root=0)
         if self.rank == 0:
             epc_strengths_all = np.concatenate(epc_strengths_gathered, axis=-2)  # (2, nqs, nbranches)
             freq_grid_all = np.concatenate(freq_grid_gathered, axis=0)  # (nqs, nbranches)
@@ -677,32 +690,35 @@ class _PairingSpectrumMixin:
             epc_strengths_all = epc_strengths_all[..., q_order, :]
             freq_grid_all = freq_grid_all[q_order]
             q_indices_all = q_indices_all[q_order]
-            np.savez(epc_restart_path,
-                     epc_strengths=epc_strengths_all,
-                     freq_grid=freq_grid_all,
-                     q_indices=q_indices_all,
-                     dos_ef=np.array(dos_ef),
-                     efermi=np.array(self.efermi),
-                     weight_q=np.array(self.weight_q))
+            with section("IO", "write_epc_restart"):
+                np.savez(epc_restart_path,
+                         epc_strengths=epc_strengths_all,
+                         freq_grid=freq_grid_all,
+                         q_indices=q_indices_all,
+                         dos_ef=np.array(dos_ef),
+                         efermi=np.array(self.efermi),
+                         weight_q=np.array(self.weight_q))
             print("EPC strengths saved to {} for restart.".format(epc_restart_path))
 
-        if self.spinor_mode == 'collinear':
-            factor = self.weight_q / dos_ef
-        else:
-            factor = self.weight_q / (2.0 * dos_ef)
-        # delta_omegas: (nomegas, nqs_local, nbranches)
-        delta_omegas = w0gauss((freq_grid[None, :, :] - omegas_list[:, None, None]) * self.inv_smearq) * self.inv_smearq
-        delta_flat = delta_omegas.reshape(len(omegas_list), -1)  # (nomegas, nqs*nbranches)
-        if self.spinor_mode == 'collinear':
-            epc_flat = epc_strengths.reshape(epc_strengths.shape[0], -1)  # (nspins, nqs*nbranches)
-            a2f = (epc_flat @ delta_flat.T) * factor  # (nspins, nomegas)
-        else:
-            epc_flat = epc_strengths.ravel()  # (nqs*nbranches,)
-            a2f = (delta_flat @ epc_flat) * factor  # (nomegas,)
+        with section("Superconductivity", "integrate_a2f"):
+            if self.spinor_mode == 'collinear':
+                factor = self.weight_q / dos_ef
+            else:
+                factor = self.weight_q / (2.0 * dos_ef)
+            # delta_omegas: (nomegas, nqs_local, nbranches)
+            delta_omegas = w0gauss((freq_grid[None, :, :] - omegas_list[:, None, None]) * self.inv_smearq) * self.inv_smearq
+            delta_flat = delta_omegas.reshape(len(omegas_list), -1)  # (nomegas, nqs*nbranches)
+            if self.spinor_mode == 'collinear':
+                epc_flat = epc_strengths.reshape(epc_strengths.shape[0], -1)  # (nspins, nqs*nbranches)
+                a2f = (epc_flat @ delta_flat.T) * factor  # (nspins, nomegas)
+            else:
+                epc_flat = epc_strengths.ravel()  # (nqs*nbranches,)
+                a2f = (delta_flat @ epc_flat) * factor  # (nomegas,)
 
         # The a2f of the whole q is obtained by allreducing the a2f of each process
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
+            with section("MPI", "reduce_a2f"):
+                self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
         print_peak_memeory(self.comm, self.rank)
         return omegas_list, a2f
 

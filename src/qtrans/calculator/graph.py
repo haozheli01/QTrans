@@ -1,7 +1,7 @@
 """Mechanically extracted QTrans methods."""
 
 from easydict import EasyDict
-from qtrans.core.timing import timed
+from qtrans.core.timing import section, timed
 from qtrans.core.constants import QTcts
 from qtrans.core.errors import InputParameterError
 from qtrans.core.logging import log
@@ -40,9 +40,10 @@ class _GraphMixin:
 
     @timed("IO")
     def _load_graph_data_uc(self) -> None:
-        graph_data = np.load(self.graph_data_path_uc, allow_pickle=True)
-        graph_data = graph_data['graph'].item()
-        graph_data = list(graph_data.values())[0]
+        with section("IO", "read_graph_archive"):
+            graph_data = np.load(self.graph_data_path_uc, allow_pickle=True)
+            graph_data = graph_data['graph'].item()
+            graph_data = list(graph_data.values())[0]
 
         self.graph_data = EasyDict()
         self.graph_data.pos = graph_data.pos.numpy()
@@ -168,30 +169,31 @@ class _GraphMixin:
         else:
             self.volume_uc = np.linalg.det(self.graph_data.latt)
         self.inv_cell = 1.0 / self.volume_uc
-        # Real space Hamiltonian matrix
-        if self.spinor_mode == 'nc':
-            # H_cell shape: [ncells, 2*norbs, 2*norbs]
-            H_cell, cell_shift_array, _, cell_index_map, _ = build_sparse_matrix_soc(
+        with section("Initialization", "build_real_space_hs"):
+            # Real space Hamiltonian matrix
+            if self.spinor_mode == 'nc':
+                # H_cell shape: [ncells, 2*norbs, 2*norbs]
+                H_cell, cell_shift_array, _, cell_index_map, _ = build_sparse_matrix_soc(
+                    self.graph_data.species, self.graph_data.cell_shift, self.nao_max,
+                    self.graph_data.Hon, self.graph_data.Hoff, self.graph_data.iHon, self.graph_data.iHoff,
+                    self.graph_data.edge_index, return_raw_mat=False, Ham_type=self.Ham_type)
+            elif self.spinor_mode == 'none':
+                # H_cell shape: [ncells, norbs, norbs]
+                H_cell, cell_shift_array, _, cell_index_map, _ = build_sparse_matrix(
+                    self.graph_data.species, self.graph_data.cell_shift, self.nao_max,
+                    self.graph_data.Hon, self.graph_data.Hoff,
+                    self.graph_data.edge_index, return_raw_mat=False, Ham_type=self.Ham_type)
+            elif self.spinor_mode == 'collinear':
+                # H_cell shape: [2, ncells, norbs, norbs]
+                H_cell, cell_shift_array, _, cell_index_map, _ = build_sparse_matrix_collinear_split(
+                    self.graph_data.species, self.graph_data.cell_shift, self.nao_max,
+                    self.graph_data.Hon, self.graph_data.Hoff,
+                    self.graph_data.edge_index, return_raw_mat=False, Ham_type=self.Ham_type)
+            # S_cell shape: [ncells, norbs, norbs]
+            S_cell, _, _, _, _ = build_sparse_matrix(
                 self.graph_data.species, self.graph_data.cell_shift, self.nao_max,
-                self.graph_data.Hon, self.graph_data.Hoff, self.graph_data.iHon, self.graph_data.iHoff,
+                self.graph_data.Son, self.graph_data.Soff,
                 self.graph_data.edge_index, return_raw_mat=False, Ham_type=self.Ham_type)
-        elif self.spinor_mode == 'none':
-            # H_cell shape: [ncells, norbs, norbs]
-            H_cell, cell_shift_array, _, cell_index_map, _ = build_sparse_matrix(
-                self.graph_data.species, self.graph_data.cell_shift, self.nao_max,
-                self.graph_data.Hon, self.graph_data.Hoff,
-                self.graph_data.edge_index, return_raw_mat=False, Ham_type=self.Ham_type)
-        elif self.spinor_mode == 'collinear':
-            # H_cell shape: [2, ncells, norbs, norbs]
-            H_cell, cell_shift_array, _, cell_index_map, _ = build_sparse_matrix_collinear_split(
-                self.graph_data.species, self.graph_data.cell_shift, self.nao_max,
-                self.graph_data.Hon, self.graph_data.Hoff,
-                self.graph_data.edge_index, return_raw_mat=False, Ham_type=self.Ham_type)
-        # S_cell shape: [ncells, norbs, norbs]
-        S_cell, _, _, _, _ = build_sparse_matrix(
-            self.graph_data.species, self.graph_data.cell_shift, self.nao_max,
-            self.graph_data.Son, self.graph_data.Soff,
-            self.graph_data.edge_index, return_raw_mat=False, Ham_type=self.Ham_type)
         nbr_shift_of_cell = np.einsum('ni, ij -> nj', cell_shift_array, self.graph_data.latt) # shape: (ncells, 3)
         self.norbs = H_cell.shape[-1]
         self.graph_data.H_cell = H_cell

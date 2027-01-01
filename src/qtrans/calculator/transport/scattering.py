@@ -4,6 +4,7 @@ from mpi4py import MPI
 from qtrans.calculator.electrons import window_states
 from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.core.constants import QTcts
+from qtrans.core.timing import section
 from qtrans.core.logging import time_logger
 from qtrans.extensions import scattering_rate_cal_EPC_helper_sparse
 from qtrans.extensions import scattering_rate_cal_EPC_helper_sparse_soc
@@ -100,7 +101,8 @@ class _ScatteringMixin:
 
         ik_all = -1
         for send_rank in range(self.rank_size):
-            eigen_vecs_recv, eigen_recv = self.comm.bcast((eigen_vecs, eigen), root=send_rank)
+            with section("MPI", "broadcast_initial_states"):
+                eigen_vecs_recv, eigen_recv = self.comm.bcast((eigen_vecs, eigen), root=send_rank)
             for ik, k in enumerate(k_grid_all[send_rank]):
                 ik_all += 1
                 eig_k, wave_k = eigen_recv[:, ik], eigen_vecs_recv[ik]
@@ -194,12 +196,14 @@ class _ScatteringMixin:
             rate_all_resolved *= QTcts.TWOPI
         # The rate_all of the whole q is obtained by allreducing the rate_all of each process
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, rate_all, op=MPI.SUM)
-            if mode_resolved:
-                self.comm.Allreduce(MPI.IN_PLACE, rate_all_resolved, op=MPI.SUM)
-            self.comm.Barrier()
+            with section("MPI", "reduce_rates"):
+                self.comm.Allreduce(MPI.IN_PLACE, rate_all, op=MPI.SUM)
+                if mode_resolved:
+                    self.comm.Allreduce(MPI.IN_PLACE, rate_all_resolved, op=MPI.SUM)
+                self.comm.Barrier()
         if self.rank == 0 and mode_resolved:
-            np.save('rate_mode_resolved.npy', rate_all_resolved)
+            with section("IO", "write_resolved_rates"):
+                np.save('rate_mode_resolved.npy', rate_all_resolved)
         # sanity check!
         rate_all[np.abs(rate_all) < QTcts.TENPM160] = np.inf
         if not is_ibte:
@@ -299,7 +303,8 @@ class _ScatteringMixin:
 
         ik_all = -1
         for send_rank in range(self.rank_size):
-            eigen_vecs_recv, eigen_recv = self.comm.bcast((eigen_vecs, eigen), root=send_rank)
+            with section("MPI", "broadcast_initial_states"):
+                eigen_vecs_recv, eigen_recv = self.comm.bcast((eigen_vecs, eigen), root=send_rank)
             for ik, k in enumerate(k_grid_all[send_rank]):
                 ik_all += 1
                 eig_k = np.ascontiguousarray(eigen_recv[:, ik])
@@ -389,12 +394,14 @@ class _ScatteringMixin:
         rate_all *= QTcts.TWOPI
         # The rate_all of the whole q is obtained by allreducing the rate_all of each process
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, rate_all, op=MPI.SUM)
-            if mode_resolved:
-                self.comm.Allreduce(MPI.IN_PLACE, rate_all_resolved, op=MPI.SUM)
-            self.comm.Barrier()
+            with section("MPI", "reduce_rates"):
+                self.comm.Allreduce(MPI.IN_PLACE, rate_all, op=MPI.SUM)
+                if mode_resolved:
+                    self.comm.Allreduce(MPI.IN_PLACE, rate_all_resolved, op=MPI.SUM)
+                self.comm.Barrier()
         if self.rank == 0 and mode_resolved:
-            np.save('rate_mode_resolved.npy', rate_all_resolved)
+            with section("IO", "write_resolved_rates"):
+                np.save('rate_mode_resolved.npy', rate_all_resolved)
         # sanity check!
         # sanity check!
         rate_all[np.abs(rate_all) < QTcts.TENPM160] = np.inf
@@ -472,7 +479,8 @@ class _ScatteringMixin:
 
         ik_all = -1
         for send_rank in range(self.rank_size):
-            eigen_vecs_recv, eigen_recv = self.comm.bcast((eigen_vecs, eigen), root=send_rank)
+            with section("MPI", "broadcast_initial_states"):
+                eigen_vecs_recv, eigen_recv = self.comm.bcast((eigen_vecs, eigen), root=send_rank)
             for ik, k in enumerate(k_grid_all[send_rank]):
                 ik_all += 1
                 # eig_k: # shape (2, nbands)
@@ -573,11 +581,13 @@ class _ScatteringMixin:
             rate_all_resolved *= QTcts.TWOPI
         # The rate_all of the whole q is obtained by allreducing the rate_all of each process
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, rate_all, op=MPI.SUM)
-            if mode_resolved:
-                self.comm.Allreduce(MPI.IN_PLACE, rate_all_resolved, op=MPI.SUM)
+            with section("MPI", "reduce_rates"):
+                self.comm.Allreduce(MPI.IN_PLACE, rate_all, op=MPI.SUM)
+                if mode_resolved:
+                    self.comm.Allreduce(MPI.IN_PLACE, rate_all_resolved, op=MPI.SUM)
         if self.rank == 0 and mode_resolved:
-            np.save('rate_mode_resolved.npy', rate_all_resolved)
+            with section("IO", "write_resolved_rates"):
+                np.save('rate_mode_resolved.npy', rate_all_resolved)
         # sanity check!
         rate_all[np.abs(rate_all) < QTcts.TENPM160] = np.inf
         if mob_level == 'erta':
@@ -638,7 +648,8 @@ class _ScatteringMixin:
         active_grid = q_grid_local[active_q]
         ik_all = -1
         for send_rank in range(self.rank_size):
-            eigen_vecs_recv, eigen_recv = self.comm.bcast((eigen_vecs, eigen), root=send_rank)
+            with section("MPI", "broadcast_initial_states"):
+                eigen_vecs_recv, eigen_recv = self.comm.bcast((eigen_vecs, eigen), root=send_rank)
             for ik, k in enumerate(k_grid_all[send_rank]):
                 ik_all += 1
                 eig_k, wave_k = eigen_recv[:, ik], eigen_vecs_recv[ik, :]
@@ -693,17 +704,19 @@ class _ScatteringMixin:
             rate_all_resolved *= QTcts.TWOPI
         # The rate_all of the whole q is obtained by allreducing the rate_all of each process
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, rate_all, op=MPI.SUM)
-            if mode_resolved:
-                self.comm.Allreduce(MPI.IN_PLACE, rate_all_resolved, op=MPI.SUM)
-                enks_all = gather_to_rank_root(eigen, self.comm)
-            self.comm.Barrier()
+            with section("MPI", "reduce_rates"):
+                self.comm.Allreduce(MPI.IN_PLACE, rate_all, op=MPI.SUM)
+                if mode_resolved:
+                    self.comm.Allreduce(MPI.IN_PLACE, rate_all_resolved, op=MPI.SUM)
+                    enks_all = gather_to_rank_root(eigen, self.comm)
+                self.comm.Barrier()
         elif mode_resolved:
             enks_all = [eigen]
         if self.rank == 0 and mode_resolved:
-            np.save('rate_mode_resolved.npy', rate_all_resolved)
-            enks_all = np.concatenate(enks_all, axis=-1) # (nbands, nks)
-            np.save('enks_all.npy', enks_all)
+            with section("IO", "write_resolved_rates"):
+                np.save('rate_mode_resolved.npy', rate_all_resolved)
+                enks_all = np.concatenate(enks_all, axis=-1) # (nbands, nks)
+                np.save('enks_all.npy', enks_all)
         # sanity check!
         rate_all[np.abs(rate_all) < QTcts.TENPM160] = np.inf
         return rate_all, eigen, vnks
@@ -755,7 +768,8 @@ class _ScatteringMixin:
         active_grid = q_grid_local[active_q]
         ik_all = -1
         for send_rank in range(self.rank_size):
-            eigen_vecs_recv, eigen_recv = self.comm.bcast((eigen_vecs, eigen), root=send_rank)
+            with section("MPI", "broadcast_initial_states"):
+                eigen_vecs_recv, eigen_recv = self.comm.bcast((eigen_vecs, eigen), root=send_rank)
             for ik, k in enumerate(k_grid_all[send_rank]):
                 ik_all += 1
                 eig_k, wave_k = eigen_recv[:, :, ik], eigen_vecs_recv[:, ik]
@@ -813,11 +827,13 @@ class _ScatteringMixin:
             rate_all_resolved *= QTcts.TWOPI
         # The rate_all of the whole q is obtained by allreducing the rate_all of each process
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, rate_all, op=MPI.SUM)
-            if mode_resolved:
-                self.comm.Allreduce(MPI.IN_PLACE, rate_all_resolved, op=MPI.SUM)
+            with section("MPI", "reduce_rates"):
+                self.comm.Allreduce(MPI.IN_PLACE, rate_all, op=MPI.SUM)
+                if mode_resolved:
+                    self.comm.Allreduce(MPI.IN_PLACE, rate_all_resolved, op=MPI.SUM)
         if self.rank == 0 and mode_resolved:
-            np.save('rate_mode_resolved.npy', rate_all_resolved)
+            with section("IO", "write_resolved_rates"):
+                np.save('rate_mode_resolved.npy', rate_all_resolved)
         # sanity check!
         rate_all[np.abs(rate_all) < QTcts.TENPM160] = np.inf
         return rate_all, eigen, vnks
@@ -892,7 +908,8 @@ class _ScatteringMixin:
 
         ik_all = -1
         for send_rank in range(self.rank_size):
-            eigen_vecs_recv, eigen_recv = self.comm.bcast((eigen_vecs, eigen), root=send_rank)
+            with section("MPI", "broadcast_initial_states"):
+                eigen_vecs_recv, eigen_recv = self.comm.bcast((eigen_vecs, eigen), root=send_rank)
             for ik, k in enumerate(k_grid_all[send_rank]):
                 ik_all += 1
                 # eig_k: # shape (2, nbands)
@@ -984,11 +1001,13 @@ class _ScatteringMixin:
             rate_all_resolved *= QTcts.TWOPI
         # The rate_all of the whole q is obtained by allreducing the rate_all of each process
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, rate_all, op=MPI.SUM)
-            if mode_resolved:
-                self.comm.Allreduce(MPI.IN_PLACE, rate_all_resolved, op=MPI.SUM)
+            with section("MPI", "reduce_rates"):
+                self.comm.Allreduce(MPI.IN_PLACE, rate_all, op=MPI.SUM)
+                if mode_resolved:
+                    self.comm.Allreduce(MPI.IN_PLACE, rate_all_resolved, op=MPI.SUM)
         if self.rank == 0 and mode_resolved:
-            np.save('rate_mode_resolved.npy', rate_all_resolved)
+            with section("IO", "write_resolved_rates"):
+                np.save('rate_mode_resolved.npy', rate_all_resolved)
         # sanity check!
         rate_all[np.abs(rate_all) < QTcts.TENPM160] = np.inf
         if mob_level == 'erta':

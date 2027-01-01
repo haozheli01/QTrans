@@ -3,7 +3,7 @@
 from mpi4py import MPI
 from qtrans.calculator.electrons import band_states, window_states
 from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
-from qtrans.core.timing import timed
+from qtrans.core.timing import section, timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
 from qtrans.extensions import transport_eliashberg_function_cal_EPC_iso_helper_sparse
@@ -98,7 +98,8 @@ class _TransportSpectrumMixin:
         # calculate electron-phonon coupling strength
         ik_all = -1
         for send_rank in range(self.rank_size):
-            eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
+            with section("MPI", "broadcast_initial_states"):
+                eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
             for ik, k in enumerate(k_grid_all[send_rank]):
                 ik_all += 1
                 eig_k, wave_k = eigen_recv[:, ik], eigen_vecs_recv[ik]
@@ -156,7 +157,8 @@ class _TransportSpectrumMixin:
         a2f = np.einsum('qvab, wqv->wab', epc_strengths, delta_omegas) /nqs / QTcts.TWOPI
         a2f = a2f / np.outer(fermi_speed, fermi_speed)[None,:,:]
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
+            with section("MPI", "reduce_transport_spectrum"):
+                self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
         print_peak_memeory(self.comm, self.rank)
         return omegas_list, a2f
 
@@ -245,7 +247,8 @@ class _TransportSpectrumMixin:
         # calculate electron-phonon coupling strength
         ik_all = -1
         for send_rank in range(self.rank_size):
-            eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
+            with section("MPI", "broadcast_initial_states"):
+                eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
             for ik, k in enumerate(k_grid_all[send_rank]):
                 ik_all += 1
                 eig_k, wave_k = eigen_recv[:, ik], eigen_vecs_recv[ik]
@@ -303,7 +306,8 @@ class _TransportSpectrumMixin:
         # a2f: shape (nomegas, 3, 3)
         a2f = np.einsum('qvab, wqv->wab', epc_strengths, delta_omegas) /nqs / 2.0
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
+            with section("MPI", "reduce_transport_spectrum"):
+                self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
         return omegas_list, a2f
 
     @timed("Transport")
@@ -369,7 +373,8 @@ class _TransportSpectrumMixin:
         # calculate electron-phonon coupling strength
         ik_all = -1
         for send_rank in range(self.rank_size):
-            eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
+            with section("MPI", "broadcast_initial_states"):
+                eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
             for ik, k in enumerate(k_grid_all[send_rank]):
                 ik_all += 1
                 eig_k, wave_k = eigen_recv[:, ik], eigen_vecs_recv[ik]
@@ -448,8 +453,9 @@ class _TransportSpectrumMixin:
         a2f_tr = np.einsum('qv, wqv->w', epc_strengths_tr, delta_omegas) /nqs / 2.0 # consistent with EPW. 
         # The factor 2 in PRB 92, 075405 (2015) formula (26) has been considered in weight_k.
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
-            self.comm.Allreduce(MPI.IN_PLACE, a2f_tr, op=MPI.SUM)
+            with section("MPI", "reduce_transport_spectrum"):
+                self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
+                self.comm.Allreduce(MPI.IN_PLACE, a2f_tr, op=MPI.SUM)
         return omegas_list, a2f, a2f_tr, fermi_speed
 
     @timed("Transport")
@@ -522,7 +528,8 @@ class _TransportSpectrumMixin:
         projector = SparseProjector(self, self.grad_mat, complex_data=self.spinor_mode == 'nc')
         ik_all = -1
         for send_rank in range(self.rank_size):
-            eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
+            with section("MPI", "broadcast_initial_states"):
+                eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
             for ik, k in enumerate(k_grid_all[send_rank]):
                 ik_all += 1
                 eig_k, wave_k = eigen_recv[:, ik], eigen_vecs_recv[ik]
@@ -575,8 +582,9 @@ class _TransportSpectrumMixin:
         a2f_tr = np.einsum('qv, wqv->w', epc_strengths_tr, delta_omegas) /nqs / 2.0 # consistent with EPW. 
         # The factor 2 in PRB 92, 075405 (2015) formula (26) has been considered in weight_k.
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
-            self.comm.Allreduce(MPI.IN_PLACE, a2f_tr, op=MPI.SUM)
+            with section("MPI", "reduce_transport_spectrum"):
+                self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
+                self.comm.Allreduce(MPI.IN_PLACE, a2f_tr, op=MPI.SUM)
         print_peak_memeory(self.comm, self.rank)
         return omegas_list, a2f, a2f_tr, fermi_speed
 
@@ -645,7 +653,8 @@ class _TransportSpectrumMixin:
         # calculate electron-phonon coupling strength
         ik_all = -1
         for send_rank in range(self.rank_size):
-            eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
+            with section("MPI", "broadcast_initial_states"):
+                eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
             for ik, k in enumerate(k_grid_all[send_rank]):
                 ik_all += 1
                 eig_k, wave_k = eigen_recv[:,:,ik], eigen_vecs_recv[:,ik]
@@ -707,8 +716,9 @@ class _TransportSpectrumMixin:
         a2f_tr = np.einsum('sqv, wqv->ws', epc_strengths_tr, delta_omegas) /nqs / 2.0 # consistent with EPW. 
         # The factor 2 in PRB 92, 075405 (2015) formula (26) has been considered in weight_k.
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
-            self.comm.Allreduce(MPI.IN_PLACE, a2f_tr, op=MPI.SUM)
+            with section("MPI", "reduce_transport_spectrum"):
+                self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
+                self.comm.Allreduce(MPI.IN_PLACE, a2f_tr, op=MPI.SUM)
         return omegas_list, a2f, a2f_tr, fermi_speed
 
     @timed("Transport")
@@ -784,7 +794,8 @@ class _TransportSpectrumMixin:
         projectors = SparseProjector.for_spins(self)
         ik_all = -1
         for send_rank in range(self.rank_size):
-            eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
+            with section("MPI", "broadcast_initial_states"):
+                eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
             for ik, k in enumerate(k_grid_all[send_rank]):
                 ik_all += 1
                 eig_k, wave_k = eigen_recv[:,:,ik], eigen_vecs_recv[:,ik]
@@ -835,6 +846,7 @@ class _TransportSpectrumMixin:
         a2f_tr = np.einsum('sqv, wqv->ws', epc_strengths_tr, delta_omegas) /nqs / 2.0 # consistent with EPW. 
         # The factor 2 in PRB 92, 075405 (2015) formula (26) has been considered in weight_k.
         if self.comm is not None:
-            self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
-            self.comm.Allreduce(MPI.IN_PLACE, a2f_tr, op=MPI.SUM)
+            with section("MPI", "reduce_transport_spectrum"):
+                self.comm.Allreduce(MPI.IN_PLACE, a2f, op=MPI.SUM)
+                self.comm.Allreduce(MPI.IN_PLACE, a2f_tr, op=MPI.SUM)
         return omegas_list, a2f, a2f_tr, fermi_speed

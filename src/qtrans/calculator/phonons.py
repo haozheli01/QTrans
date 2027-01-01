@@ -3,7 +3,7 @@
 import numpy as np
 
 from qtrans.core.constants import QTcts
-from qtrans.core.timing import timed
+from qtrans.core.timing import section, timed
 
 
 # Limit temporary complex matrices independently of the requested output.
@@ -44,29 +44,31 @@ class _PhononKernelMixin:
         width = max(1, min(4096, _WORK_BYTES // (16 * n * n * (1 if values_only else 2))))
         for start in range(0, len(points), width):
             block = points[start:start + width]
-            if solver is not None:
-                matrices = solver(dm, block)
-            else:
-                matrices = np.empty((len(block), n, n), complex)
-                for i, q in enumerate(block):
-                    if reuse:
-                        dm.run(q)
-                        # Copy before run() can overwrite the same buffer.
-                        matrices[i] = dm.dynamical_matrix
-                    else:
-                        matrices[i] = self.phonon.get_dynamical_matrix_at_q(q)
-            if values_only:
-                w = np.linalg.eigvalsh(matrices)
-                # sqrt amplifies roundoff around zero. Preserve the original
-                # signed acoustic/soft modes without clipping imaginary ones.
-                scale = np.max(np.abs(w), axis=1)
-                weak = np.min(np.abs(w), axis=1) <= np.sqrt(np.finfo(float).eps) * scale
-                for i in np.flatnonzero(weak):
-                    w[i] = np.linalg.eigh(matrices[i])[0]
-            else:
-                w, v = np.linalg.eigh(matrices)
-                vectors[start:start + len(block)] = v.swapaxes(1, 2)
-                del v
+            with section("Phonon", "dynamical_matrices"):
+                if solver is not None:
+                    matrices = solver(dm, block)
+                else:
+                    matrices = np.empty((len(block), n, n), complex)
+                    for i, q in enumerate(block):
+                        if reuse:
+                            dm.run(q)
+                            # Copy before run() can overwrite the same buffer.
+                            matrices[i] = dm.dynamical_matrix
+                        else:
+                            matrices[i] = self.phonon.get_dynamical_matrix_at_q(q)
+            with section("Phonon", "diagonalize_blocks"):
+                if values_only:
+                    w = np.linalg.eigvalsh(matrices)
+                    # sqrt amplifies roundoff around zero. Preserve the original
+                    # signed acoustic/soft modes without clipping imaginary ones.
+                    scale = np.max(np.abs(w), axis=1)
+                    weak = np.min(np.abs(w), axis=1) <= np.sqrt(np.finfo(float).eps) * scale
+                    for i in np.flatnonzero(weak):
+                        w[i] = np.linalg.eigh(matrices[i])[0]
+                else:
+                    w, v = np.linalg.eigh(matrices)
+                    vectors[start:start + len(block)] = v.swapaxes(1, 2)
+                    del v
             del matrices
             freq[start:start + len(block)] = np.sqrt(np.abs(w)) * np.sign(w) * QTcts.PHONOPYtoHARTREE
         return freq, vectors

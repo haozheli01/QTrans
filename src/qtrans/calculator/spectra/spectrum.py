@@ -1,8 +1,9 @@
 """Electronic and phonon spectral-function calculations."""
 
+
 from mpi4py import MPI
 from qtrans.calculator.electrons import band_states, point_states, window_states
-from qtrans.core.timing import timed
+from qtrans.core.timing import section, timed
 from qtrans.core.electron_cache import electron_cache, window_candidates
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
@@ -97,84 +98,87 @@ def _spectrum_function_phonon(QTc_obj, k_grid:np.ndarray, q_grid:np.ndarray, is_
 
     radius = np.max(np.abs(freq_grid), initial=0.) + QTc_obj.e_thr
     ik_all = -1
-    for send_rank in range(QTc_obj.rank_size):
-        eigen_vecs_recv, eigen_recv = QTc_obj.comm.bcast((eigen_vecs, eigen), root=send_rank)
-        for ik, k in enumerate(k_grid_all[send_rank]):
-            ik_all += 1
-            eig_k, wave_k = eigen_recv[:, ik], eigen_vecs_recv[ik]
-            # The focus window is relative to E_F. Keep the absolute energies
-            # for differences and for the Fermi functions below.
-            relative = eig_k - QTc_obj.efermi
-            enk_inside_table = (relative >= efocus_threshold[0]) & (relative <= efocus_threshold[1])
-            if not enk_inside_table.any():
-                continue
-            phase_k = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
-            states = window_states(QTc_obj, k, q_grid_local, QTc_obj.bands_indices,
-                                   eig_k.min() - radius, eig_k.max() + radius)
-            for iq, (eig_kpq, wave_kpq) in states:
-                q = q_grid_local[iq]
-                kpq = k + q
-                apply_correction_for_this_q = apply_correction_for_qs[iq]
-                freq = freq_grid[iq]
-                eigen_vec_phon = phon_vecs[iq]
-                match_table = QTc_obj._get_match_table(eig_k, eig_kpq, freq)
-                if not match_table.any():
+    with section("SelfEnergy", "integrate_kq"):
+        for send_rank in range(QTc_obj.rank_size):
+            eigen_vecs_recv, eigen_recv = QTc_obj.comm.bcast((eigen_vecs, eigen), root=send_rank)
+            for ik, k in enumerate(k_grid_all[send_rank]):
+                ik_all += 1
+                eig_k, wave_k = eigen_recv[:, ik], eigen_vecs_recv[ik]
+                # The focus window is relative to E_F. Keep the absolute energies
+                # for differences and for the Fermi functions below.
+                relative = eig_k - QTc_obj.efermi
+                enk_inside_table = (relative >= efocus_threshold[0]) & (relative <= efocus_threshold[1])
+                if not enk_inside_table.any():
                     continue
-                atomic_phase = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
-                phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
-                fermi_kpqs = fermi_weight(eig_kpq - QTc_obj.efermi, QTc_obj.temperature)
-                fermi_ks = fermi_weight(eig_k - QTc_obj.efermi, QTc_obj.temperature)
-                phase_kpq = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*(kpq)[None,:], axis=-1)) # shape: (ncells,)
-                epc_corr = None
-                if apply_correction_for_this_q:
-                    epc_corr = QTc_obj._get_LR_correction_kq(
-                        q, freq, phvec_wap, match_table, enk_inside_table, k, wave_k, wave_kpq)
-                if sparse:
-                    g_abs = _phonon_sparse_g(
-                        QTc_obj, projection, ik_all, phase_k, phase_kpq, wave_k,
-                        wave_kpq, freq, phvec_wap, enk_inside_table, match_table, epc_corr)
-                for iband in (np.where(enk_inside_table)[0]):
-                    for jband in range(nbands):
-                        if np.abs(eig_kpq[jband] - eig_k[iband]) < QTcts.TENPM10:
-                            continue
-                        if not match_table[iband, jband].any():
-                            continue
-                        if not sparse:
-                            electronic = projection.pair(
-                                QTc_obj.grad_mat, phase_k, phase_kpq, wave_k[iband], wave_kpq[jband])
-                            tmp1 = np.outer(wave_kpq[jband].conj(), wave_k[iband])
-                        for ibranch in range(nbranches):
-                            if match_table[iband, jband, ibranch]:
-                                if sparse:
-                                    g2_tmp = g_abs[iband, jband, ibranch] ** 2
-                                else:
-                                    epc = QTc_obj._epc_cal_element(
-                                        k, q, freq[ibranch], phvec_wap[ibranch], tmp1, QTc_obj.grad_mat,
-                                        phase_k, phase_kpq, dipole_correction=False,
-                                        electronic=electronic, short_range_only=True)
-                                    if epc_corr is not None:
-                                        epc += epc_corr[iband, jband, ibranch]
-                                    g2_tmp = np.abs(epc) ** 2
-                                occ_term = fermi_kpqs[jband] - fermi_ks[iband]
-                                resonant_term1 = eig_kpq[jband] - eig_k[iband] - omega_list - ieta
-                                resonant_term2 = np.real(eig_kpq[jband] - eig_k[iband] - ieta)
-                                se_factor = np.real(occ_term / resonant_term1 - occ_term / resonant_term2) * QTc_obj.weight_k[ik_all]
-                                self_energies_local[iq, ibranch] +=  g2_tmp * se_factor
-                                delta_fomega = w0gauss((eig_k[iband] - eig_kpq[jband] + omega_list) * QTc_obj.inv_smeark, 0) * QTc_obj.inv_smeark
-                                se_factor = (fermi_ks[iband] - fermi_kpqs[jband]) * QTc_obj.weight_k[ik_all] * ipi
-                                self_energies_local[iq, ibranch] += g2_tmp * se_factor * delta_fomega 
-        if QTc_obj.rank == 0:
-            logger.step(send_rank+1)
+                phase_k = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
+                states = window_states(QTc_obj, k, q_grid_local, QTc_obj.bands_indices,
+                                       eig_k.min() - radius, eig_k.max() + radius)
+                for iq, (eig_kpq, wave_kpq) in states:
+                    q = q_grid_local[iq]
+                    kpq = k + q
+                    apply_correction_for_this_q = apply_correction_for_qs[iq]
+                    freq = freq_grid[iq]
+                    eigen_vec_phon = phon_vecs[iq]
+                    match_table = QTc_obj._get_match_table(eig_k, eig_kpq, freq)
+                    if not match_table.any():
+                        continue
+                    atomic_phase = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
+                    phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
+                    fermi_kpqs = fermi_weight(eig_kpq - QTc_obj.efermi, QTc_obj.temperature)
+                    fermi_ks = fermi_weight(eig_k - QTc_obj.efermi, QTc_obj.temperature)
+                    phase_kpq = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*(kpq)[None,:], axis=-1)) # shape: (ncells,)
+                    epc_corr = None
+                    if apply_correction_for_this_q:
+                        epc_corr = QTc_obj._get_LR_correction_kq(
+                            q, freq, phvec_wap, match_table, enk_inside_table, k, wave_k, wave_kpq)
+                    if sparse:
+                        g_abs = _phonon_sparse_g(
+                            QTc_obj, projection, ik_all, phase_k, phase_kpq, wave_k,
+                            wave_kpq, freq, phvec_wap, enk_inside_table, match_table, epc_corr)
+                    for iband in (np.where(enk_inside_table)[0]):
+                        for jband in range(nbands):
+                            if np.abs(eig_kpq[jband] - eig_k[iband]) < QTcts.TENPM10:
+                                continue
+                            if not match_table[iband, jband].any():
+                                continue
+                            if not sparse:
+                                electronic = projection.pair(
+                                    QTc_obj.grad_mat, phase_k, phase_kpq, wave_k[iband], wave_kpq[jband])
+                                tmp1 = np.outer(wave_kpq[jband].conj(), wave_k[iband])
+                            for ibranch in range(nbranches):
+                                if match_table[iband, jband, ibranch]:
+                                    if sparse:
+                                        g2_tmp = g_abs[iband, jband, ibranch] ** 2
+                                    else:
+                                        epc = QTc_obj._epc_cal_element(
+                                            k, q, freq[ibranch], phvec_wap[ibranch], tmp1, QTc_obj.grad_mat,
+                                            phase_k, phase_kpq, dipole_correction=False,
+                                            electronic=electronic, short_range_only=True)
+                                        if epc_corr is not None:
+                                            epc += epc_corr[iband, jband, ibranch]
+                                        g2_tmp = np.abs(epc) ** 2
+                                    occ_term = fermi_kpqs[jband] - fermi_ks[iband]
+                                    resonant_term1 = eig_kpq[jband] - eig_k[iband] - omega_list - ieta
+                                    resonant_term2 = np.real(eig_kpq[jband] - eig_k[iband] - ieta)
+                                    se_factor = np.real(occ_term / resonant_term1 - occ_term / resonant_term2) * QTc_obj.weight_k[ik_all]
+                                    self_energies_local[iq, ibranch] +=  g2_tmp * se_factor
+                                    delta_fomega = w0gauss((eig_k[iband] - eig_kpq[jband] + omega_list) * QTc_obj.inv_smeark, 0) * QTc_obj.inv_smeark
+                                    se_factor = (fermi_ks[iband] - fermi_kpqs[jband]) * QTc_obj.weight_k[ik_all] * ipi
+                                    self_energies_local[iq, ibranch] += g2_tmp * se_factor * delta_fomega
+            if QTc_obj.rank == 0:
+                logger.step(send_rank+1)
 
-    self_energies_local = QTc_obj._self_energy_symmetrize(freq_grid, self_energies_local)
-    normal_imag_part = 2.0 * freq_grid[:,:,None] * self_energies_local.imag
-    normal_resonant_part = np.power(omega_list, 2)[None,None,:] - np.power(freq_grid, 2)[:,:,None] - 2.0 * freq_grid[:,:,None] * self_energies_local.real
-    spectrum_func_local = np.sum(2.0 * freq_grid[:,:,None] * normal_imag_part / (np.power(normal_resonant_part, 2) + np.power(normal_imag_part, 2)), axis=1)
-    spectrum_func_local = -1.0 * spectrum_func_local / QTcts.PI
-    self_energies = gather_to_rank_root(self_energies_local, QTc_obj.comm)
-    freq_all = gather_to_rank_root(freq_grid, QTc_obj.comm)
-    phon_vecs_all = gather_to_rank_root(phon_vecs, QTc_obj.comm)
-    spectrum_func = gather_to_rank_root(spectrum_func_local, QTc_obj.comm)
+    with section("SelfEnergy", "build_spectrum"):
+        self_energies_local = QTc_obj._self_energy_symmetrize(freq_grid, self_energies_local)
+        normal_imag_part = 2.0 * freq_grid[:,:,None] * self_energies_local.imag
+        normal_resonant_part = np.power(omega_list, 2)[None,None,:] - np.power(freq_grid, 2)[:,:,None] - 2.0 * freq_grid[:,:,None] * self_energies_local.real
+        spectrum_func_local = np.sum(2.0 * freq_grid[:,:,None] * normal_imag_part / (np.power(normal_resonant_part, 2) + np.power(normal_imag_part, 2)), axis=1)
+        spectrum_func_local = -1.0 * spectrum_func_local / QTcts.PI
+    with section("MPI", "gather_spectrum"):
+        self_energies = gather_to_rank_root(self_energies_local, QTc_obj.comm)
+        freq_all = gather_to_rank_root(freq_grid, QTc_obj.comm)
+        phon_vecs_all = gather_to_rank_root(phon_vecs, QTc_obj.comm)
+        spectrum_func = gather_to_rank_root(spectrum_func_local, QTc_obj.comm)
     if QTc_obj.rank == 0:
         self_energies = np.concatenate(self_energies, axis=0)
         freq_all = np.concatenate(freq_all, axis=0)
@@ -232,8 +236,9 @@ def _prepare_electron_epc_self_energy_q_parallel(QTc_obj, k_grid:np.ndarray, q_g
         eigen_chunks = [eigen_local]
         eigen_vecs_chunks = [eigen_vecs_local]
     else:
-        eigen_chunks = QTc_obj.comm.allgather(eigen_local)
-        eigen_vecs_chunks = QTc_obj.comm.allgather(eigen_vecs_local)
+        with section("MPI", "exchange_initial_states"):
+            eigen_chunks = QTc_obj.comm.allgather(eigen_local)
+            eigen_vecs_chunks = QTc_obj.comm.allgather(eigen_vecs_local)
 
     with mode_collective_stage(QTc_obj, "wavefunction assembly and sparse cache"):
         if QTc_obj.spinor_mode == 'collinear':
@@ -249,8 +254,9 @@ def _prepare_electron_epc_self_energy_q_parallel(QTc_obj, k_grid:np.ndarray, q_g
         if (getattr(QTc_obj, 'read_sparse_grad_mat', False) and
                 QTc_obj.spinor_mode == 'none' and
                 hasattr(QTc_obj, 'grad_mat')):
-            QTc_obj._grad_mat_context = prepare_grad_mat(QTc_obj.grad_mat)
-            QTc_obj._sparse_grad_cache = prepare_sparse_grad_cache(QTc_obj.grad_mat)
+            with section("EPC", "prepare_gradients"):
+                QTc_obj._grad_mat_context = prepare_grad_mat(QTc_obj.grad_mat)
+                QTc_obj._sparse_grad_cache = prepare_sparse_grad_cache(QTc_obj.grad_mat)
 
     return efocus_threshold, k_grid, eigen, eigen_vecs, q_grid_local, weights_q_local, freq_grid, phon_vecs, apply_correction_for_qs
 
@@ -290,72 +296,75 @@ def _spectrum_function_electron_epc_dense(QTc_obj, k_grid:np.ndarray, q_grid:np.
         logger = time_logger(QTc_obj.rank_size, 'spectrum_function_electron_epc_dense')
 
     iq_all = -1
-    for send_rank in range(QTc_obj.rank_size):
-        freq_grid_recv, phon_vecs_recv, apply_correction_for_qs_recv = QTc_obj.comm.bcast((freq_grid, phon_vecs, apply_correction_for_qs), root=send_rank)
-        for iq, q in enumerate(q_grid_all[send_rank]):
-            iq_all += 1
-            freq, eigen_vec_phon, apply_correction_for_this_q = freq_grid_recv[iq], phon_vecs_recv[iq], apply_correction_for_qs_recv[iq]
-            bose_qvs = bose_weight(freq, QTc_obj.temperature)
-            atomic_phase = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
-            phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
-            for ik, k in enumerate(k_grid_local):
-                eig_k, wave_k = eigen_local[:, ik], eigen_vecs_local[ik]
-                enk_inside_table = (eig_k >= efocus_threshold[0]) & (eig_k <= efocus_threshold[1])
-                if not enk_inside_table.any():
-                    continue
-                phase_k = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
-                kpq = k + q
-                if not _spectrum_candidates(QTc_obj, kpq[None], probe, freq).size:
-                    continue
-                eig_kpq, wave_kpq = point_states(QTc_obj, kpq, QTc_obj.bands_indices)
-                eig_kpq_shifted = eig_kpq - QTc_obj.efermi
-                match_table = QTc_obj._get_match_table(omega_list, eig_kpq_shifted, freq, include_off_diag=True)
-                if not match_table.any():
-                    continue
-                match_table = np.repeat(match_table[None, :, :], nbands, axis=0)
-                fermi_kpqs = fermi_weight(eig_kpq_shifted, QTc_obj.temperature)
-                phase_kpq = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*(kpq)[None,:], axis=-1)) # shape: (ncells,)
-                if apply_correction_for_this_q:
-                    epc_corr, tmp1_save = QTc_obj._get_LR_correction_kq(
-                        q, freq, phvec_wap, match_table, enk_inside_table, k, wave_k, wave_kpq, return_tmp1=True)
-                else:
-                    tmp1_save = np.einsum('jm,in -> jimn', np.conj(wave_kpq), wave_k)
-                for iband in (np.where(enk_inside_table)[0]):
-                    for jband in range(nbands):
-                        if not match_table[iband, jband].any():
-                            continue
-                        electronic = projection.pair(
-                            QTc_obj.grad_mat, phase_k, phase_kpq, wave_k[iband], wave_kpq[jband])
-                        tmp1 = tmp1_save[jband, iband]
-                        for ibranch in range(nbranches):
-                            if match_table[iband, jband, ibranch]:
-                                epc = QTc_obj._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
-                                                            tmp1, QTc_obj.grad_mat, phase_k, phase_kpq,
-                                                            dipole_correction=False, electronic=electronic)
-                                if apply_correction_for_this_q:
-                                    epc = epc + epc_corr[iband, jband, ibranch]
-                                    g2_tmp = np.abs(epc) * np.abs(epc)
-                                else:
-                                    g2_tmp = np.abs(epc) * np.abs(epc)
-                                occ_factor1 = fermi_kpqs[jband] + bose_qvs[ibranch]
-                                occ_factor2 = 1.0 - fermi_kpqs[jband] + bose_qvs[ibranch]
-                                e_pole1 = eig_kpq_shifted[jband] - freq[ibranch] - ieta
-                                e_pole2 = eig_kpq_shifted[jband] + freq[ibranch] - ieta
-                                resonant_term1 = omega_list - e_pole1
-                                resonant_term2 = omega_list - e_pole2
-                                se_factor = occ_factor1 / resonant_term1 + occ_factor2 / resonant_term2
-                                se0_factor = -1.0 * np.real(occ_factor1 / e_pole1 + occ_factor2 / e_pole2)
-                                self_energies_local[ik, iband] = self_energies_local[ik, iband] + g2_tmp * (se_factor - se0_factor) * QTc_obj.weight_q[iq_all]
-        if QTc_obj.rank == 0:
-            logger.step(send_rank+1)
-    eigen_local = np.transpose(eigen_local)
-    self_energies_local = QTc_obj._self_energy_symmetrize(eigen_local, self_energies_local)
-    se_imag_local = self_energies_local.imag
-    se_real_local = self_energies_local.real
-    spectrum_func_local = np.sum(np.abs(se_imag_local) / (np.power(omega_list[None,None,:] - eigen_local[:,:,None] - se_real_local, 2) + np.power(se_imag_local, 2)), axis=1) / QTcts.PI
-    self_energies = gather_to_rank_root(self_energies_local, QTc_obj.comm)
-    spectrum_func = gather_to_rank_root(spectrum_func_local, QTc_obj.comm)
-    eigen_all = gather_to_rank_root(eigen_local, QTc_obj.comm) # shape: (nks_local, nbands)
+    with section("SelfEnergy", "integrate_kq"):
+        for send_rank in range(QTc_obj.rank_size):
+            freq_grid_recv, phon_vecs_recv, apply_correction_for_qs_recv = QTc_obj.comm.bcast((freq_grid, phon_vecs, apply_correction_for_qs), root=send_rank)
+            for iq, q in enumerate(q_grid_all[send_rank]):
+                iq_all += 1
+                freq, eigen_vec_phon, apply_correction_for_this_q = freq_grid_recv[iq], phon_vecs_recv[iq], apply_correction_for_qs_recv[iq]
+                bose_qvs = bose_weight(freq, QTc_obj.temperature)
+                atomic_phase = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
+                phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
+                for ik, k in enumerate(k_grid_local):
+                    eig_k, wave_k = eigen_local[:, ik], eigen_vecs_local[ik]
+                    enk_inside_table = (eig_k >= efocus_threshold[0]) & (eig_k <= efocus_threshold[1])
+                    if not enk_inside_table.any():
+                        continue
+                    phase_k = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
+                    kpq = k + q
+                    if not _spectrum_candidates(QTc_obj, kpq[None], probe, freq).size:
+                        continue
+                    eig_kpq, wave_kpq = point_states(QTc_obj, kpq, QTc_obj.bands_indices)
+                    eig_kpq_shifted = eig_kpq - QTc_obj.efermi
+                    match_table = QTc_obj._get_match_table(omega_list, eig_kpq_shifted, freq, include_off_diag=True)
+                    if not match_table.any():
+                        continue
+                    match_table = np.repeat(match_table[None, :, :], nbands, axis=0)
+                    fermi_kpqs = fermi_weight(eig_kpq_shifted, QTc_obj.temperature)
+                    phase_kpq = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*(kpq)[None,:], axis=-1)) # shape: (ncells,)
+                    if apply_correction_for_this_q:
+                        epc_corr, tmp1_save = QTc_obj._get_LR_correction_kq(
+                            q, freq, phvec_wap, match_table, enk_inside_table, k, wave_k, wave_kpq, return_tmp1=True)
+                    else:
+                        tmp1_save = np.einsum('jm,in -> jimn', np.conj(wave_kpq), wave_k)
+                    for iband in (np.where(enk_inside_table)[0]):
+                        for jband in range(nbands):
+                            if not match_table[iband, jband].any():
+                                continue
+                            electronic = projection.pair(
+                                QTc_obj.grad_mat, phase_k, phase_kpq, wave_k[iband], wave_kpq[jband])
+                            tmp1 = tmp1_save[jband, iband]
+                            for ibranch in range(nbranches):
+                                if match_table[iband, jband, ibranch]:
+                                    epc = QTc_obj._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
+                                                                tmp1, QTc_obj.grad_mat, phase_k, phase_kpq,
+                                                                dipole_correction=False, electronic=electronic)
+                                    if apply_correction_for_this_q:
+                                        epc = epc + epc_corr[iband, jband, ibranch]
+                                        g2_tmp = np.abs(epc) * np.abs(epc)
+                                    else:
+                                        g2_tmp = np.abs(epc) * np.abs(epc)
+                                    occ_factor1 = fermi_kpqs[jband] + bose_qvs[ibranch]
+                                    occ_factor2 = 1.0 - fermi_kpqs[jband] + bose_qvs[ibranch]
+                                    e_pole1 = eig_kpq_shifted[jband] - freq[ibranch] - ieta
+                                    e_pole2 = eig_kpq_shifted[jband] + freq[ibranch] - ieta
+                                    resonant_term1 = omega_list - e_pole1
+                                    resonant_term2 = omega_list - e_pole2
+                                    se_factor = occ_factor1 / resonant_term1 + occ_factor2 / resonant_term2
+                                    se0_factor = -1.0 * np.real(occ_factor1 / e_pole1 + occ_factor2 / e_pole2)
+                                    self_energies_local[ik, iband] = self_energies_local[ik, iband] + g2_tmp * (se_factor - se0_factor) * QTc_obj.weight_q[iq_all]
+            if QTc_obj.rank == 0:
+                logger.step(send_rank+1)
+    with section("SelfEnergy", "build_spectrum"):
+        eigen_local = np.transpose(eigen_local)
+        self_energies_local = QTc_obj._self_energy_symmetrize(eigen_local, self_energies_local)
+        se_imag_local = self_energies_local.imag
+        se_real_local = self_energies_local.real
+        spectrum_func_local = np.sum(np.abs(se_imag_local) / (np.power(omega_list[None,None,:] - eigen_local[:,:,None] - se_real_local, 2) + np.power(se_imag_local, 2)), axis=1) / QTcts.PI
+    with section("MPI", "gather_spectrum"):
+        self_energies = gather_to_rank_root(self_energies_local, QTc_obj.comm)
+        spectrum_func = gather_to_rank_root(spectrum_func_local, QTc_obj.comm)
+        eigen_all = gather_to_rank_root(eigen_local, QTc_obj.comm) # shape: (nks_local, nbands)
     if QTc_obj.rank == 0:
         eigen_all = np.concatenate(eigen_all, axis=0) # shape: (nks, nbands)
         self_energies = np.concatenate(self_energies, axis=0) # shape: (nks, nbands, nomegas)
@@ -430,7 +439,7 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
             log(f'Branch self-energy array per rank: {sigma_mode_local.nbytes / 1024**2:.3f} MiB '
                 '(excluding output and MPI temporaries).\n', rank=QTc_obj.rank)
 
-    with mode_collective_stage(QTc_obj, "local q integration"):
+    with mode_collective_stage(QTc_obj, "local q integration"), section("SelfEnergy", "integrate_kq"):
         for iq, q in enumerate(q_grid_local):
             freq, eigen_vec_phon, apply_correction_for_this_q = freq_grid[iq], phon_vecs[iq], apply_correction_for_qs[iq]
             bose_qvs = bose_weight(freq, QTc_obj.temperature)
@@ -535,15 +544,17 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
                 logger.step(iq+1)
 
     if mode_resolved:
-        allreduce_array_in_place_chunks(self_energies_local, QTc_obj.comm)
-        allreduce_array_in_place_chunks(sigma_mode_local, QTc_obj.comm)
-        kernel_statistics['threads'] = sorted(kernel_statistics['threads'])
-        rank_statistics = ([kernel_statistics] if QTc_obj.comm is None else
-                           QTc_obj.comm.allgather(kernel_statistics))
+        with section("MPI", "reduce_self_energy"):
+            allreduce_array_in_place_chunks(self_energies_local, QTc_obj.comm)
+            allreduce_array_in_place_chunks(sigma_mode_local, QTc_obj.comm)
+            kernel_statistics['threads'] = sorted(kernel_statistics['threads'])
+            rank_statistics = ([kernel_statistics] if QTc_obj.comm is None else
+                               QTc_obj.comm.allgather(kernel_statistics))
     elif QTc_obj.comm is not None:
-        QTc_obj.comm.Allreduce(MPI.IN_PLACE, self_energies_local, op=MPI.SUM)
+        with section("MPI", "reduce_self_energy"):
+            QTc_obj.comm.Allreduce(MPI.IN_PLACE, self_energies_local, op=MPI.SUM)
 
-    with mode_collective_stage(QTc_obj, 'symmetrization and output preparation'):
+    with mode_collective_stage(QTc_obj, 'symmetrization and output preparation'), section('SelfEnergy', 'build_spectrum'):
         eigen_all = np.transpose(eigen)
         self_energies = QTc_obj._self_energy_symmetrize(eigen_all, self_energies_local)
         if mode_resolved:
@@ -587,80 +598,83 @@ def _spectrum_function_electron_epc_collinear_dense(QTc_obj, k_grid:np.ndarray, 
         logger = time_logger(QTc_obj.rank_size, 'spectrum_function_electron_epc_collinear_dense')
 
     iq_all = -1
-    for send_rank in range(QTc_obj.rank_size):
-        freq_grid_recv, phon_vecs_recv, apply_correction_for_qs_recv = QTc_obj.comm.bcast((freq_grid, phon_vecs, apply_correction_for_qs), root=send_rank)
-        for iq, q in enumerate(q_grid_all[send_rank]):
-            iq_all += 1
-            freq, eigen_vec_phon, apply_correction_for_this_q = freq_grid_recv[iq], phon_vecs_recv[iq], apply_correction_for_qs_recv[iq]
-            bose_qvs = bose_weight(freq, QTc_obj.temperature)
-            atomic_phase = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
-            phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
-            for ik, k in enumerate(k_grid_local):
-                # eig_k: shape (2, nbands)
-                eig_k, wave_k = eigen_local[:, :, ik], eigen_vecs_local[:, ik]
-                enk_inside_table = (eig_k >= efocus_threshold[0]) & (eig_k <= efocus_threshold[1])
-                if not enk_inside_table.any():
-                    continue
-                phase_k = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
-                kpq = k + q
-                if not _spectrum_candidates(QTc_obj, kpq[None], probe, freq).size:
-                    continue
-                eig_kpq, wave_kpq = point_states(QTc_obj, kpq, QTc_obj.bands_indices)
-                phase_kpq = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*(kpq)[None,:], axis=-1)) # shape: (ncells,)
-                for ispin in range(2):
-                    if not is_metal:
-                        eig_kpq_shifted = eig_kpq[ispin] - QTc_obj.efermi[ispin]
-                    else:
-                        eig_kpq_shifted = eig_kpq[ispin] - QTc_obj.efermi
-                    match_table = QTc_obj._get_match_table(omega_list, eig_kpq_shifted, freq, include_off_diag=True)
-                    if not match_table.any():
+    with section("SelfEnergy", "integrate_kq"):
+        for send_rank in range(QTc_obj.rank_size):
+            freq_grid_recv, phon_vecs_recv, apply_correction_for_qs_recv = QTc_obj.comm.bcast((freq_grid, phon_vecs, apply_correction_for_qs), root=send_rank)
+            for iq, q in enumerate(q_grid_all[send_rank]):
+                iq_all += 1
+                freq, eigen_vec_phon, apply_correction_for_this_q = freq_grid_recv[iq], phon_vecs_recv[iq], apply_correction_for_qs_recv[iq]
+                bose_qvs = bose_weight(freq, QTc_obj.temperature)
+                atomic_phase = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
+                phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
+                for ik, k in enumerate(k_grid_local):
+                    # eig_k: shape (2, nbands)
+                    eig_k, wave_k = eigen_local[:, :, ik], eigen_vecs_local[:, ik]
+                    enk_inside_table = (eig_k >= efocus_threshold[0]) & (eig_k <= efocus_threshold[1])
+                    if not enk_inside_table.any():
                         continue
-                    match_table = np.repeat(match_table[None, :, :], nbands, axis=0)
-                    fermi_kpqs = fermi_weight(eig_kpq_shifted, QTc_obj.temperature)
-                    if apply_correction_for_this_q:
-                        epc_corr, tmp1_save = QTc_obj._get_LR_correction_kq(
-                            q, freq, phvec_wap, match_table, enk_inside_table[ispin], k, wave_k[ispin], wave_kpq[ispin], return_tmp1=True)
-                    else:
-                        tmp1_save = np.einsum('jm,in -> jimn', np.conj(wave_kpq[ispin]), wave_k[ispin])
-                    for iband in (np.where(enk_inside_table[ispin])[0]):
-                        for jband in range(nbands):
-                            if not match_table[iband, jband].any():
-                                continue
-                            electronic = projection.pair(
-                                QTc_obj.grad_mat[ispin], phase_k, phase_kpq, wave_k[ispin][iband], wave_kpq[ispin][jband])
-                            tmp1 = tmp1_save[jband, iband]
-                            for ibranch in range(nbranches):
-                                if match_table[iband, jband, ibranch]:
-                                    epc = QTc_obj._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
-                                                                tmp1, QTc_obj.grad_mat[ispin], phase_k, phase_kpq,
-                                                                dipole_correction=False, electronic=electronic)
-                                    if apply_correction_for_this_q:
-                                        epc = epc + epc_corr[iband, jband, ibranch]
-                                        g2_tmp = np.abs(epc) * np.abs(epc)
-                                    else:
-                                        g2_tmp = np.abs(epc) * np.abs(epc)
-                                    occ_factor1 = fermi_kpqs[jband] + bose_qvs[ibranch]
-                                    occ_factor2 = 1.0 - fermi_kpqs[jband] + bose_qvs[ibranch]
-                                    e_pole1 = eig_kpq_shifted[jband] - freq[ibranch] - ieta
-                                    e_pole2 = eig_kpq_shifted[jband] + freq[ibranch] - ieta
-                                    resonant_term1 = omega_list - e_pole1
-                                    resonant_term2 = omega_list - e_pole2
-                                    se_factor = occ_factor1 / resonant_term1 + occ_factor2 / resonant_term2
-                                    se0_factor = -1.0 * np.real(occ_factor1 / e_pole1 + occ_factor2 / e_pole2)
-                                    self_energies_local[ispin, ik, iband] += g2_tmp * (se_factor - se0_factor) * QTc_obj.weight_q[iq_all]
-        if QTc_obj.rank == 0:
-            logger.step(send_rank+1)
-    eigen_local = np.transpose(eigen_local, (0, 2, 1))
-    spectrum_func_local = np.zeros((2, nks_local, nomegas))
-    for ispin in range(2):
-        self_energies_local[ispin] = QTc_obj._self_energy_symmetrize(eigen_local[ispin], self_energies_local[ispin])
-        se_imag_local = self_energies_local[ispin].imag
-        se_real_local = self_energies_local[ispin].real
-        spectrum_func_local[ispin] = np.sum(np.abs(se_imag_local) / (np.power(omega_list[None,None,:] - eigen_local[ispin,:,:,None] - se_real_local, 2) + \
-                                                                        np.power(se_imag_local, 2)), axis=1) / QTcts.PI
-    self_energies = gather_to_rank_root(self_energies_local, QTc_obj.comm)
-    spectrum_func = gather_to_rank_root(spectrum_func_local, QTc_obj.comm)
-    eigen_all = gather_to_rank_root(eigen_local, QTc_obj.comm) # shape: (2, nks_local, nbands)
+                    phase_k = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*k[None,:], axis=-1)) # shape: (ncells,)
+                    kpq = k + q
+                    if not _spectrum_candidates(QTc_obj, kpq[None], probe, freq).size:
+                        continue
+                    eig_kpq, wave_kpq = point_states(QTc_obj, kpq, QTc_obj.bands_indices)
+                    phase_kpq = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.nbr_shift_of_cell_sc*(kpq)[None,:], axis=-1)) # shape: (ncells,)
+                    for ispin in range(2):
+                        if not is_metal:
+                            eig_kpq_shifted = eig_kpq[ispin] - QTc_obj.efermi[ispin]
+                        else:
+                            eig_kpq_shifted = eig_kpq[ispin] - QTc_obj.efermi
+                        match_table = QTc_obj._get_match_table(omega_list, eig_kpq_shifted, freq, include_off_diag=True)
+                        if not match_table.any():
+                            continue
+                        match_table = np.repeat(match_table[None, :, :], nbands, axis=0)
+                        fermi_kpqs = fermi_weight(eig_kpq_shifted, QTc_obj.temperature)
+                        if apply_correction_for_this_q:
+                            epc_corr, tmp1_save = QTc_obj._get_LR_correction_kq(
+                                q, freq, phvec_wap, match_table, enk_inside_table[ispin], k, wave_k[ispin], wave_kpq[ispin], return_tmp1=True)
+                        else:
+                            tmp1_save = np.einsum('jm,in -> jimn', np.conj(wave_kpq[ispin]), wave_k[ispin])
+                        for iband in (np.where(enk_inside_table[ispin])[0]):
+                            for jband in range(nbands):
+                                if not match_table[iband, jband].any():
+                                    continue
+                                electronic = projection.pair(
+                                    QTc_obj.grad_mat[ispin], phase_k, phase_kpq, wave_k[ispin][iband], wave_kpq[ispin][jband])
+                                tmp1 = tmp1_save[jband, iband]
+                                for ibranch in range(nbranches):
+                                    if match_table[iband, jband, ibranch]:
+                                        epc = QTc_obj._epc_cal_element(k, q, freq[ibranch], phvec_wap[ibranch],
+                                                                    tmp1, QTc_obj.grad_mat[ispin], phase_k, phase_kpq,
+                                                                    dipole_correction=False, electronic=electronic)
+                                        if apply_correction_for_this_q:
+                                            epc = epc + epc_corr[iband, jband, ibranch]
+                                            g2_tmp = np.abs(epc) * np.abs(epc)
+                                        else:
+                                            g2_tmp = np.abs(epc) * np.abs(epc)
+                                        occ_factor1 = fermi_kpqs[jband] + bose_qvs[ibranch]
+                                        occ_factor2 = 1.0 - fermi_kpqs[jband] + bose_qvs[ibranch]
+                                        e_pole1 = eig_kpq_shifted[jband] - freq[ibranch] - ieta
+                                        e_pole2 = eig_kpq_shifted[jband] + freq[ibranch] - ieta
+                                        resonant_term1 = omega_list - e_pole1
+                                        resonant_term2 = omega_list - e_pole2
+                                        se_factor = occ_factor1 / resonant_term1 + occ_factor2 / resonant_term2
+                                        se0_factor = -1.0 * np.real(occ_factor1 / e_pole1 + occ_factor2 / e_pole2)
+                                        self_energies_local[ispin, ik, iband] += g2_tmp * (se_factor - se0_factor) * QTc_obj.weight_q[iq_all]
+            if QTc_obj.rank == 0:
+                logger.step(send_rank+1)
+    with section("SelfEnergy", "build_spectrum"):
+        eigen_local = np.transpose(eigen_local, (0, 2, 1))
+        spectrum_func_local = np.zeros((2, nks_local, nomegas))
+        for ispin in range(2):
+            self_energies_local[ispin] = QTc_obj._self_energy_symmetrize(eigen_local[ispin], self_energies_local[ispin])
+            se_imag_local = self_energies_local[ispin].imag
+            se_real_local = self_energies_local[ispin].real
+            spectrum_func_local[ispin] = np.sum(np.abs(se_imag_local) / (np.power(omega_list[None,None,:] - eigen_local[ispin,:,:,None] - se_real_local, 2) + \
+                                                                            np.power(se_imag_local, 2)), axis=1) / QTcts.PI
+    with section("MPI", "gather_spectrum"):
+        self_energies = gather_to_rank_root(self_energies_local, QTc_obj.comm)
+        spectrum_func = gather_to_rank_root(spectrum_func_local, QTc_obj.comm)
+        eigen_all = gather_to_rank_root(eigen_local, QTc_obj.comm) # shape: (2, nks_local, nbands)
     if QTc_obj.rank == 0:
         eigen_all = np.concatenate(eigen_all, axis=1) # shape: (2, nks, nbands)
         self_energies = np.concatenate(self_energies, axis=1) # shape: (2, nks, nbands, nomegas)
@@ -689,76 +703,79 @@ def _spectrum_function_electron_epc_collinear_sparse(QTc_obj, k_grid:np.ndarray,
 
     probe = np.asarray(QTc_obj.efermi)[..., None] + omega_list
     projectors = SparseProjector.for_spins(QTc_obj)
-    for iq, q in enumerate(q_grid_local):
-        freq, eigen_vec_phon, apply_correction_for_this_q = freq_grid[iq], phon_vecs[iq], apply_correction_for_qs[iq]
-        bose_qvs = bose_weight(freq, QTc_obj.temperature)
-        atomic_phase = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
-        phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
-        kpqs = k_grid + q
-        selected = _spectrum_candidates(QTc_obj, kpqs, probe, freq)
-        if not len(selected):
+    with section("SelfEnergy", "integrate_kq"):
+        for iq, q in enumerate(q_grid_local):
+            freq, eigen_vec_phon, apply_correction_for_this_q = freq_grid[iq], phon_vecs[iq], apply_correction_for_qs[iq]
+            bose_qvs = bose_weight(freq, QTc_obj.temperature)
+            atomic_phase = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
+            phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
+            kpqs = k_grid + q
+            selected = _spectrum_candidates(QTc_obj, kpqs, probe, freq)
+            if not len(selected):
+                if QTc_obj.rank == 0:
+                    logger.step(iq+1)
+                continue
+            eig_kpqs, wave_kpqs = band_states(QTc_obj, kpqs[selected], QTc_obj.bands_indices)
+            phase_q = np.exp(QTcts.JTWOPI * (QTc_obj.nbr_shift_of_cell_sc @ q))
+            phase_kpq_all = phase_k_all * phase_q[:, None]
+            for row, ik in enumerate(selected):
+                k = k_grid[ik]
+                # eig_k: shape (2, nbands)
+                eig_k, wave_k = eigen[:, :, ik], eigen_vecs[:, ik]
+                enk_inside_table = (eig_k >= efocus_threshold[0]) & (eig_k <= efocus_threshold[1])
+                if not enk_inside_table.any():
+                    continue
+                eig_kpq = eig_kpqs[:, :, row]
+                wave_kpq = wave_kpqs[:, row]
+                for ispin in range(2):
+                    if not is_metal:
+                        eig_kpq_shifted = eig_kpq[ispin] - QTc_obj.efermi[ispin]
+                    else:
+                        eig_kpq_shifted = eig_kpq[ispin] - QTc_obj.efermi
+                    match_table = QTc_obj._get_match_table(omega_list, eig_kpq_shifted, freq, include_off_diag=True)
+                    if not match_table.any():
+                        continue
+                    match_table = np.repeat(match_table[None, :, :], nbands, axis=0)
+                    fermi_kpqs = fermi_weight(eig_kpq_shifted, QTc_obj.temperature)
+                    if apply_correction_for_this_q:
+                        epc_corr = QTc_obj._get_LR_correction_kq(
+                            q, freq, phvec_wap, match_table, enk_inside_table[ispin], k, wave_k[ispin], wave_kpq[ispin], return_tmp1=False)
+                    else:
+                        epc_corr = np.zeros((nbands, nbands, nbranches), dtype=complex)
+                    self_energy_single = np.zeros((nbands, nbranches, nomegas), dtype=complex, order='C')
+                    projected = projectors[ispin].args(
+                        ik, phase_k_all[:, ik], phase_kpq_all[:, ik],
+                        wave_k[ispin], wave_kpq[ispin], freq, phvec_wap,
+                        initial=enk_inside_table[ispin], matches=match_table)
+                    electron_self_energy_cal_EPC_helper_sparse(freq.copy(), atomic_mass.copy(), phvec_wap.copy(),
+                                                                phase_k_all[:, ik].copy(), phase_kpq_all[:, ik].copy(), QTc_obj.grad_mat[ispin],
+                                                                wave_k[ispin].copy(), wave_kpq[ispin].copy(),
+                                                                enk_inside_table[ispin].copy(), match_table.copy(),
+                                                                eig_kpq_shifted.copy(),
+                                                                bose_qvs.copy(), fermi_kpqs.copy(),
+                                                                epc_corr.copy(), self_energy_single,
+                                                                omega_list.copy(), weights_q_local[iq], QTc_obj.smeark,
+                                                                *projected)
+                    del projected
+                    self_energies_local[ispin, ik] += np.sum(self_energy_single, axis=1)
             if QTc_obj.rank == 0:
                 logger.step(iq+1)
-            continue
-        eig_kpqs, wave_kpqs = band_states(QTc_obj, kpqs[selected], QTc_obj.bands_indices)
-        phase_q = np.exp(QTcts.JTWOPI * (QTc_obj.nbr_shift_of_cell_sc @ q))
-        phase_kpq_all = phase_k_all * phase_q[:, None]
-        for row, ik in enumerate(selected):
-            k = k_grid[ik]
-            # eig_k: shape (2, nbands)
-            eig_k, wave_k = eigen[:, :, ik], eigen_vecs[:, ik]
-            enk_inside_table = (eig_k >= efocus_threshold[0]) & (eig_k <= efocus_threshold[1])
-            if not enk_inside_table.any():
-                continue
-            eig_kpq = eig_kpqs[:, :, row]
-            wave_kpq = wave_kpqs[:, row]
-            for ispin in range(2):
-                if not is_metal:
-                    eig_kpq_shifted = eig_kpq[ispin] - QTc_obj.efermi[ispin]
-                else:
-                    eig_kpq_shifted = eig_kpq[ispin] - QTc_obj.efermi
-                match_table = QTc_obj._get_match_table(omega_list, eig_kpq_shifted, freq, include_off_diag=True)
-                if not match_table.any():
-                    continue
-                match_table = np.repeat(match_table[None, :, :], nbands, axis=0)
-                fermi_kpqs = fermi_weight(eig_kpq_shifted, QTc_obj.temperature)
-                if apply_correction_for_this_q:
-                    epc_corr = QTc_obj._get_LR_correction_kq(
-                        q, freq, phvec_wap, match_table, enk_inside_table[ispin], k, wave_k[ispin], wave_kpq[ispin], return_tmp1=False)
-                else:
-                    epc_corr = np.zeros((nbands, nbands, nbranches), dtype=complex)
-                self_energy_single = np.zeros((nbands, nbranches, nomegas), dtype=complex, order='C')
-                projected = projectors[ispin].args(
-                    ik, phase_k_all[:, ik], phase_kpq_all[:, ik],
-                    wave_k[ispin], wave_kpq[ispin], freq, phvec_wap,
-                    initial=enk_inside_table[ispin], matches=match_table)
-                electron_self_energy_cal_EPC_helper_sparse(freq.copy(), atomic_mass.copy(), phvec_wap.copy(),
-                                                            phase_k_all[:, ik].copy(), phase_kpq_all[:, ik].copy(), QTc_obj.grad_mat[ispin],
-                                                            wave_k[ispin].copy(), wave_kpq[ispin].copy(),
-                                                            enk_inside_table[ispin].copy(), match_table.copy(),
-                                                            eig_kpq_shifted.copy(),
-                                                            bose_qvs.copy(), fermi_kpqs.copy(),
-                                                            epc_corr.copy(), self_energy_single,
-                                                            omega_list.copy(), weights_q_local[iq], QTc_obj.smeark,
-                                                            *projected)
-                del projected
-                self_energies_local[ispin, ik] += np.sum(self_energy_single, axis=1)
-        if QTc_obj.rank == 0:
-            logger.step(iq+1)
 
     if QTc_obj.comm is not None:
-        QTc_obj.comm.Allreduce(MPI.IN_PLACE, self_energies_local, op=MPI.SUM)
+        with section("MPI", "reduce_self_energy"):
+            QTc_obj.comm.Allreduce(MPI.IN_PLACE, self_energies_local, op=MPI.SUM)
 
-    eigen_all = np.transpose(eigen, (0, 2, 1))
-    self_energies = np.empty_like(self_energies_local)
-    spectrum_func = None
-    for ispin in range(2):
-        self_energies[ispin] = QTc_obj._self_energy_symmetrize(eigen_all[ispin], self_energies_local[ispin])
-    if QTc_obj.rank == 0:
-        spectrum_func = np.zeros((2, nks, nomegas))
+    with section("SelfEnergy", "build_spectrum"):
+        eigen_all = np.transpose(eigen, (0, 2, 1))
+        self_energies = np.empty_like(self_energies_local)
+        spectrum_func = None
         for ispin in range(2):
-            se_imag = self_energies[ispin].imag
-            se_real = self_energies[ispin].real
-            spectrum_func[ispin] = np.sum(np.abs(se_imag) / (np.power(omega_list[None,None,:] - eigen_all[ispin,:,:,None] - se_real, 2) + \
-                                                              np.power(se_imag, 2)), axis=1) / QTcts.PI
+            self_energies[ispin] = QTc_obj._self_energy_symmetrize(eigen_all[ispin], self_energies_local[ispin])
+        if QTc_obj.rank == 0:
+            spectrum_func = np.zeros((2, nks, nomegas))
+            for ispin in range(2):
+                se_imag = self_energies[ispin].imag
+                se_real = self_energies[ispin].real
+                spectrum_func[ispin] = np.sum(np.abs(se_imag) / (np.power(omega_list[None,None,:] - eigen_all[ispin,:,:,None] - se_real, 2) + \
+                                                                  np.power(se_imag, 2)), axis=1) / QTcts.PI
     return eigen_all, omega_list, self_energies, spectrum_func

@@ -3,7 +3,7 @@
 from fractions import Fraction
 
 from phonopy.structure.atoms import atom_data
-from qtrans.core.timing import timed
+from qtrans.core.timing import section, timed
 from qtrans.calculator.registry import CALCULATION_MODES
 from qtrans.calculator.spectra.self_energy_modes import validate_mode_configuration
 from qtrans.config import copy_configuration
@@ -156,21 +156,22 @@ class _ConfigMixin:
             unitcell_filename=self.unitcell_filename,
         )
         try:
-            if extension == '':
-                with open(self.force_infos_filename, 'r') as fin:
-                    n_fields = len(fin.readline().strip().split())
-                if n_fields == 1:
-                    self.phonon = phonopy.load(**common_params, force_sets_filename=self.force_infos_filename)
-                elif n_fields == 2:
+            with section("IO", "load_force_data"):
+                if extension == '':
+                    with open(self.force_infos_filename, 'r') as fin:
+                        n_fields = len(fin.readline().strip().split())
+                    if n_fields == 1:
+                        self.phonon = phonopy.load(**common_params, force_sets_filename=self.force_infos_filename)
+                    elif n_fields == 2:
+                        self.phonon = phonopy.load(**common_params, force_constants_filename=self.force_infos_filename)
+                    else:
+                        raise NotImplementedError
+                elif extension == '.yaml':
+                    self.phonon = phonopy.load(self.force_infos_filename)
+                elif extension in ('.h5', '.hdf5'):
                     self.phonon = phonopy.load(**common_params, force_constants_filename=self.force_infos_filename)
                 else:
                     raise NotImplementedError
-            elif extension == '.yaml':
-                self.phonon = phonopy.load(self.force_infos_filename)
-            elif extension in ('.h5', '.hdf5'):
-                self.phonon = phonopy.load(**common_params, force_constants_filename=self.force_infos_filename)
-            else:
-                raise NotImplementedError
         except Exception:
             raise InputParameterError(
                 5043, 'phonon', 'force_infos_filename',
@@ -429,22 +430,23 @@ class _ConfigMixin:
         self.cell_cut_array = np.array(self.cell_cut_list)
 
         try:
-            if self.read_sparse_grad_mat:
-                log(f"Loading sparse gradient matrix from {self.grad_mat_path}...", rank=self.rank)
-                self.grad_mat_raw = np.load(self.grad_mat_path, allow_pickle=True)
-                cell_cut_set = set(self.cell_cut_list)
-                if self.spinor_mode == 'collinear':
-                    self.grad_mat = [[], []]
-                    for ispin in range(2):
-                        self.grad_mat[ispin] = {key: value for key, value in self.grad_mat_raw[ispin].items() if ((key[0] in cell_cut_set) and (key[1] in cell_cut_set))}
+            with section("IO", "load_and_filter_gradients"):
+                if self.read_sparse_grad_mat:
+                    log(f"Loading sparse gradient matrix from {self.grad_mat_path}...", rank=self.rank)
+                    self.grad_mat_raw = np.load(self.grad_mat_path, allow_pickle=True)
+                    cell_cut_set = set(self.cell_cut_list)
+                    if self.spinor_mode == 'collinear':
+                        self.grad_mat = [[], []]
+                        for ispin in range(2):
+                            self.grad_mat[ispin] = {key: value for key, value in self.grad_mat_raw[ispin].items() if ((key[0] in cell_cut_set) and (key[1] in cell_cut_set))}
+                    else:
+                        self.grad_mat = {key: value for key, value in self.grad_mat_raw.item().items() if ((key[0] in cell_cut_set) and (key[1] in cell_cut_set))}
                 else:
-                    self.grad_mat = {key: value for key, value in self.grad_mat_raw.item().items() if ((key[0] in cell_cut_set) and (key[1] in cell_cut_set))}
-            else:
-                log(f"Loading dense gradient matrix from {self.grad_mat_path}...", rank=self.rank)
-                if self.spinor_mode == 'collinear':
-                    self.grad_mat = np.load(self.grad_mat_path)[:,self.cell_cut_array[:,None], self.cell_cut_array[None,:]]
-                else:
-                    self.grad_mat = np.load(self.grad_mat_path)[self.cell_cut_array[:,None], self.cell_cut_array[None,:]]
+                    log(f"Loading dense gradient matrix from {self.grad_mat_path}...", rank=self.rank)
+                    if self.spinor_mode == 'collinear':
+                        self.grad_mat = np.load(self.grad_mat_path)[:,self.cell_cut_array[:,None], self.cell_cut_array[None,:]]
+                    else:
+                        self.grad_mat = np.load(self.grad_mat_path)[self.cell_cut_array[:,None], self.cell_cut_array[None,:]]
         except Exception as e:
             raise InputParameterError(5141, 'epc', 'grad_mat_path', f"Fail to read {self.grad_mat_path!r}.\n{e}")
                         

@@ -4,7 +4,7 @@ import traceback
 
 import numpy as np
 
-from qtrans.core.timing import timed
+from qtrans.core.timing import section, timed
 from qtrans.core.constants import QTcts
 from qtrans.parallel.mpi import local_stage
 
@@ -87,34 +87,38 @@ class EliashbergRunner:
         for mu_index, mu_star in enumerate(
             np.asarray(self.calculator.mus, dtype=float)
         ):
-            tc_search = solver.solve_linearized_tc(float(mu_star))
+            with section("Superconductivity", "linearized_tc"):
+                tc_search = solver.solve_linearized_tc(float(mu_star))
             path = restart_path(
                 self.calculator.outdir, self.settings.approximation, mu_index
             )
             initial_state = None
             if self.settings.restart:
-                initial_state = load_restart(
-                    path,
-                    self.settings.approximation,
-                    float(mu_star),
-                    solution_temperature,
-                    fingerprint,
+                with section("IO", "read_gap_restart"):
+                    initial_state = load_restart(
+                        path,
+                        self.settings.approximation,
+                        float(mu_star),
+                        solution_temperature,
+                        fingerprint,
+                    )
+            with section("Superconductivity", "nonlinear_gap"):
+                frequencies, state, converged, iterations, residual = (
+                    solver.solve_nonlinear_gap(
+                        solution_temperature, float(mu_star), initial_state
+                    )
                 )
-            frequencies, state, converged, iterations, residual = (
-                solver.solve_nonlinear_gap(
-                    solution_temperature, float(mu_star), initial_state
-                )
-            )
             if self.settings.restart:
-                save_restart(
-                    path,
-                    self.settings.approximation,
-                    float(mu_star),
-                    solution_temperature,
-                    fingerprint,
-                    state,
-                    converged,
-                )
+                with section("IO", "write_gap_restart"):
+                    save_restart(
+                        path,
+                        self.settings.approximation,
+                        float(mu_star),
+                        solution_temperature,
+                        fingerprint,
+                        state,
+                        converged,
+                    )
             metadata = {}
             if hasattr(problem, "state_weights"):
                 metadata["weights"] = np.asarray(problem.state_weights)
@@ -144,9 +148,10 @@ class EliashbergRunner:
                 tc_eigenvalues=tc_search.eigenvalues,
                 metadata=metadata,
             ))
-        write_results(
-            self.calculator.outdir, results, self.settings.save_matsubara
-        )
+        with section("IO", "write_eliashberg"):
+            write_results(
+                self.calculator.outdir, results, self.settings.save_matsubara
+            )
         return results
 
     def run(self):
@@ -180,7 +185,8 @@ class EliashbergRunner:
                 failure = (
                     type(exc).__name__, str(exc), traceback.format_exc()
                 )
-        failure = comm.bcast(failure, root=0)
+        with section("MPI", "solver_status_bcast"):
+            failure = comm.bcast(failure, root=0)
         if failure is not None:
             error_name, message, details = failure
             if error_name == "NotImplementedError":

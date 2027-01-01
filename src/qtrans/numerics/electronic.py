@@ -7,6 +7,7 @@ from scipy.sparse import csr_matrix
 
 from qtrans.core.batch import DEFAULT_K_BATCH_MEM_MIB
 from qtrans.core.constants import QTcts
+from qtrans.core.timing import section
 
 # This is a solver compatibility guard, not an energy window or a band average.
 _NEAR_GAP = 1.e-5 / QTcts.HARTREEtoEV
@@ -67,23 +68,25 @@ class FourierMatrices:
     def blocks(self, points, shifts):
         self.points += len(points)
         if self.consider_sparse and self.points >= 16:
-            self._prepare()
+            with section("Electron", "prepare_fourier"):
+                self._prepare()
         # The previous block may still be alive when the generator advances.
         # Budget two sets of H, S, phases and their transposed real views.
         per_point = 32 * self.entries + 64 * len(shifts)
         width = max(1, min(8, (self.budget - self.cache_bytes) // per_point))
         for start in range(0, len(points), width):
             k = points[start:start + width]
-            phase = np.exp(2j * np.pi * (k @ shifts.T))
-            # Interleave cos and sin columns so one real multiply per matrix
-            # produces complex128 entries without upcasting all coefficients.
-            p = np.ascontiguousarray(phase.T).view(np.float64)
-            # Complex spin mixing needs the original phase, including sin.
-            blocks = []
-            for a in self.coefficients:
-                data = a @ phase.T if a.dtype.kind == 'c' else a @ p
-                blocks.append(np.ascontiguousarray(data).view(np.complex128).T)
-            overlap = blocks.pop().reshape(len(k), *self.sources[1].shape[-2:])
+            with section("Electron", "assemble_hs"):
+                phase = np.exp(2j * np.pi * (k @ shifts.T))
+                # Interleave cos and sin columns so one real multiply per matrix
+                # produces complex128 entries without upcasting all coefficients.
+                p = np.ascontiguousarray(phase.T).view(np.float64)
+                # Complex spin mixing needs the original phase, including sin.
+                blocks = []
+                for a in self.coefficients:
+                    data = a @ phase.T if a.dtype.kind == 'c' else a @ p
+                    blocks.append(np.ascontiguousarray(data).view(np.complex128).T)
+                overlap = blocks.pop().reshape(len(k), *self.sources[1].shape[-2:])
             yield start, [b.reshape(len(k), self.n, self.n) for b in blocks], overlap
 
 
@@ -165,23 +168,24 @@ def solve_electronic(calculator, points, bands, values_only, energies, waves):
     spinor = calculator.spinor_mode == 'nc'
     first_degenerate = False
     for start, h, s in matrices.blocks(points, graph.nbr_shift_of_cell):
-        for j, overlap in enumerate(s):
-            i = start + j
-            if spinor:
-                # Expand S only at the current k, never in real space.
-                overlap = np.kron(np.eye(2), overlap)
-            if _solve_point([block[j] for block in h], overlap, channels, values_only,
-                            energies[:, i], None if values_only else waves[i]):
-                continue
-            # Reproduce the original gauge even if the window cuts a multiplet.
-            # In centrosymmetric nonmagnetic SOC systems every k can be paired.
-            # Avoid a second solve at every point of such a wave request.
-            if spinor and i == 0:
-                first_degenerate = True
-            paired = first_degenerate and i == 1
-            for index in range(i, len(points) if paired else i + 1):
-                w, v = calculator._elec_cal_legacy(points[index:index + 1])
-                energies[:, index] = w[bands, 0]
-                waves[index] = v[0, bands]
-            if paired:
-                return
+        with section("Electron", "solve_blocks"):
+            for j, overlap in enumerate(s):
+                i = start + j
+                if spinor:
+                    # Expand S only at the current k, never in real space.
+                    overlap = np.kron(np.eye(2), overlap)
+                if _solve_point([block[j] for block in h], overlap, channels, values_only,
+                                energies[:, i], None if values_only else waves[i]):
+                    continue
+                # Reproduce the original gauge even if the window cuts a multiplet.
+                # In centrosymmetric nonmagnetic SOC systems every k can be paired.
+                # Avoid a second solve at every point of such a wave request.
+                if spinor and i == 0:
+                    first_degenerate = True
+                paired = first_degenerate and i == 1
+                for index in range(i, len(points) if paired else i + 1):
+                    w, v = calculator._elec_cal_legacy(points[index:index + 1])
+                    energies[:, index] = w[bands, 0]
+                    waves[index] = v[0, bands]
+                if paired:
+                    return

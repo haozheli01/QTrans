@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from qtrans.core.constants import QTcts
+from qtrans.core.timing import section
 from qtrans.core.defaults import calculator_default_parameters
 from qtrans.core.errors import InputParameterError, format_rank_errors
 from qtrans.core.validators import validate_bool
@@ -197,7 +198,7 @@ def write_mode_output(calculator):
                 path = mode_output_path(calculator)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 # Exclusive creation also protects against a race after preflight.
-                with path.open('xb') as stream:
+                with section('IO', 'write_mode_output'), path.open('xb') as stream:
                     np.savez(stream, **payload)
     finally:
         calculator._electron_self_energy_modes = None

@@ -6,6 +6,7 @@ from pymatgen.core.periodic_table import Element
 from pymatgen.core.structure import Structure
 from qtrans.calculator.electrons import band_energies, band_states
 from qtrans.core.constants import QTcts
+from qtrans.core.timing import section, timed
 from qtrans.core.batch import get_k_batch_size
 from qtrans.numerics.gaussian import w0gauss
 from qtrans.parallel.mpi import split_into_rank, get_q_rank_indices
@@ -40,6 +41,7 @@ class _TransportCommonMixin:
         
         return BZ_indices
 
+    @timed("Electron")
     def _build_kpoint_mappings(self, mesh, shift=[0,0,0], return_index=False):
         """
         Calculates k-point mappings (FBZ -> IBZ) using spglib 
@@ -249,6 +251,7 @@ class _TransportCommonMixin:
             apply_correction_for_qs = np.empty((0,))
         return q_grid_local, freq_grid, boson_vecs, apply_correction_for_qs
 
+    @timed("Electron")
     def _compute_electron_properties(self, k_grid_local, band_indice, band_edge_energy, nbands):
         """Compute eigenvalues, eigenvectors, velocities, and fermi speed for local k points."""
         if self.cal_mode == 'pomega':
@@ -408,7 +411,8 @@ class _TransportCommonMixin:
             # compute boson spectrum
             q_grid_local, freq_grid, boson_vecs, apply_correction_for_qs = self._compute_phonon_spectrum(q_grid_local, nbranches, is_metal)
 
-            q_grid_all = self.comm.allgather(q_grid_local)
+            with section("MPI", "gather_q_grid"):
+                q_grid_all = self.comm.allgather(q_grid_local)
 
             # k points are parallelized
             k_grid_local, split_indices = split_into_rank(k_grid, 0, self.rank, self.rank_size, return_indices=True)

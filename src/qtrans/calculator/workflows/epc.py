@@ -1,6 +1,8 @@
 """Electron-phonon coupling calculation and plotting workflows."""
 
+
 from qtrans.core.constants import QTcts
+from qtrans.core.timing import section
 from qtrans.parallel.mpi import gather_to_rank_root, local_stage
 import numpy as np
 import os
@@ -42,11 +44,13 @@ class _EPCPlotMixin:
                 epcs_local = np.empty((2, 0, nbands_ini, nbands_fin, nbranches))
             else:
                 epcs_local = np.empty((0, nbands_ini, nbands_fin, nbranches))
-        freq_all = gather_to_rank_root(freq_local, self.comm)
-        epcs_all = gather_to_rank_root(epcs_local, self.comm)
+        with section("MPI", "gather_epc_path"):
+            freq_all = gather_to_rank_root(freq_local, self.comm)
+            epcs_all = gather_to_rank_root(epcs_local, self.comm)
         if self.rank == 0:
             epcs = np.concatenate(epcs_all, axis=-4)
-            self._output_dispersion(epcs, 'epc', epc_frequencies=np.concatenate(freq_all))
+            with section("IO", "write_epc_path"):
+                self._output_dispersion(epcs, 'epc', epc_frequencies=np.concatenate(freq_all))
 
     def _epc_cal_on_grid(self):
         """Calculate EPC |g(k,q)| with k on IBZ and q on full FBZ grid.
@@ -117,7 +121,8 @@ class _EPCPlotMixin:
         with local_stage(self.comm, "EPC phonon and sparse gradient preparation"):
             prepared = self._prepare_epc_path(q_local, nbands_ini, is_sparse) if nq_local else None
         local_freq = prepared[0] if nq_local else np.empty((0, nbranches))
-        frequencies = gather_to_rank_root(local_freq, self.comm)
+        with section("MPI", "gather_frequencies"):
+            frequencies = gather_to_rank_root(local_freq, self.comm)
 
         for ik in range(nks):
             if nq_local > 0:
@@ -135,7 +140,8 @@ class _EPCPlotMixin:
                     epc_local = np.empty((0, nbands_ini, nbands_fin, nbranches))
 
             # Gather along q axis to root for this k
-            epc_gathered = gather_to_rank_root(epc_local, self.comm)
+            with section("MPI", "gather_epc_grid"):
+                epc_gathered = gather_to_rank_root(epc_local, self.comm)
 
             if self.rank == 0:
                 if self.spinor_mode == 'collinear':
@@ -158,25 +164,27 @@ class _EPCPlotMixin:
             n_total = freq_grid.size
 
             # k-side symmetry info (used to fold k_full -> k_ibz downstream)
-            _, _, k_all_rots_cart, _ = self._build_kpoint_mappings(k_mesh)
-            _, _, k_fbz_frac, k_grid2ir = self._get_ir_reciprocal_mesh(
-                k_mesh, auxiliary_info=True, return_frac=True)
+            with section("EPC", "grid_symmetry"):
+                _, _, k_all_rots_cart, _ = self._build_kpoint_mappings(k_mesh)
+                _, _, k_fbz_frac, k_grid2ir = self._get_ir_reciprocal_mesh(
+                    k_mesh, auxiliary_info=True, return_frac=True)
 
             outfile = os.path.join(self.outdir, "epc_grid.npz")
-            np.savez(outfile,
-                     epc=epcs,
-                     frequency=freq_grid,
-                     phonon_frequency_cutoff_Ha=self.phonon_frequency_cutoff,
-                     k_ibz_frac=k_ibz,
-                     weight_k=weight_k,
-                     k_fbz_frac=k_fbz_frac,
-                     k_grid2ir=k_grid2ir,
-                     k_symmetry_rotations=k_all_rots_cart,
-                     q_fbz_frac=q_fbz,
-                     k_mesh=k_mesh,
-                     q_mesh=q_mesh,
-                     bands_ini=self.dispersion_select_index[0],
-                     bands_fin=self.dispersion_select_index[1])
+            with section("IO", "write_epc_grid"):
+                np.savez(outfile,
+                         epc=epcs,
+                         frequency=freq_grid,
+                         phonon_frequency_cutoff_Ha=self.phonon_frequency_cutoff,
+                         k_ibz_frac=k_ibz,
+                         weight_k=weight_k,
+                         k_fbz_frac=k_fbz_frac,
+                         k_grid2ir=k_grid2ir,
+                         k_symmetry_rotations=k_all_rots_cart,
+                         q_fbz_frac=q_fbz,
+                         k_mesh=k_mesh,
+                         q_mesh=q_mesh,
+                         bands_ini=self.dispersion_select_index[0],
+                         bands_fin=self.dispersion_select_index[1])
             print(f"EPC grid data saved to {outfile}")
             print(f"  epc shape: {epcs.shape}, unit: Hartree, mem: {epcs.nbytes/1024**3:.2f} GB")
             print(f"  frequency shape: {freq_grid.shape}, unit: Hartree")

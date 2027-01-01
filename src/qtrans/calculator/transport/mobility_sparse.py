@@ -4,9 +4,11 @@ This module is called only by the conductivity/mobility sparse guard in
 ``scattering.py``.  Other transport physics keeps its established path.
 """
 
+
 from qtrans.calculator.electrons import electron_states
 from qtrans.calculator.epc_projection import SparseProjector
 from qtrans.core.constants import QTcts
+from qtrans.core.timing import section
 from qtrans.core.logging import time_logger
 from qtrans.extensions import prepare_sparse_grad_cache
 from qtrans.extensions import scattering_rate_cal_EPC_helper_sparse_batch
@@ -183,9 +185,10 @@ def scattering_rate_sparse_none_batched(calculator, k_grid, q_grid,
                               grid2ir is None):
         raise RuntimeError('Sparse mobility k+q lookup has inconsistent shape.')
 
-    k_global, eig_global, wave_global = _collect_useful_k_wave_table(
-        k_grid_all, eigen, wave_local, calculator.comm,
-        chunk_bytes=_MPI_BUDGET)
+    with section("MPI", "collect_initial_states"):
+        k_global, eig_global, wave_global = _collect_useful_k_wave_table(
+            k_grid_all, eigen, wave_local, calculator.comm,
+            chunk_bytes=_MPI_BUDGET)
     if len(k_global) != nks or len(eig_global) != nks:
         raise RuntimeError('Collected useful-k table has an inconsistent size.')
     batch_size = get_k_batch_size(calculator)
@@ -342,13 +345,15 @@ def scattering_rate_sparse_none_batched(calculator, k_grid, q_grid,
         del projector, cache
 
     rate_all *= QTcts.TWOPI
-    allreduce_array_in_place_chunks(rate_all, calculator.comm)
-    if mode_resolved:
-        allreduce_array_in_place_chunks(rate_resolved, calculator.comm)
-    if calculator.comm is not None:
-        calculator.comm.Barrier()
+    with section("MPI", "reduce_rates"):
+        allreduce_array_in_place_chunks(rate_all, calculator.comm)
+        if mode_resolved:
+            allreduce_array_in_place_chunks(rate_resolved, calculator.comm)
+        if calculator.comm is not None:
+            calculator.comm.Barrier()
     if calculator.rank == 0 and mode_resolved:
-        np.save('rate_mode_resolved.npy', rate_resolved)
+        with section("IO", "write_resolved_rates"):
+            np.save('rate_mode_resolved.npy', rate_resolved)
     rate_all[np.abs(rate_all) < QTcts.TENPM160] = np.inf
     if is_ibte:
         channels.sort(key=lambda item: (item[0], item[1], item[4], item[5]))

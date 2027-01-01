@@ -2,7 +2,7 @@
 
 from mpi4py import MPI
 from qtrans.calculator.electrons import band_states
-from qtrans.core.timing import timed
+from qtrans.core.timing import section, timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
 from qtrans.io.filesystem import ensure_shared_directory
@@ -15,6 +15,7 @@ import sys
 
 
 class _TransportSolverMixin:
+    @timed("IO")
     def _read_rate_file(self, filepath:str, shape:List[int]):
         """Read internal-unit rates, preserving missing states as infinity."""
         if len(shape) != 2 or any(int(size) <= 0 for size in shape):
@@ -114,6 +115,7 @@ class _TransportSolverMixin:
 
         return rate_ir
 
+    @timed("IO")
     def _write_rate_file(self, filepath:str, weight_k:np.ndarray, enks:np.ndarray, rate:np.ndarray, with_header:bool=True, is_metal:bool=False):
         enks_shape = enks.shape
         nks = enks_shape[-1]
@@ -178,6 +180,7 @@ class _TransportSolverMixin:
             else:
                 raise NotImplementedError("Cannot output the rate file.", '7101')
 
+    @timed("IO")
     def _write_scattering_channel(self, scat_channel:np.ndarray, output_dir:str="scattering_channels"):
         output_dir = os.path.join(self.outdir, output_dir)
         ensure_shared_directory(output_dir, self.comm)
@@ -185,6 +188,7 @@ class _TransportSolverMixin:
         filepath = os.path.join(output_dir, filename)
         np.save(filepath, scat_channel)
 
+    @timed("IO")
     def _read_scattering_channel(self, folder_path):
         filename = f"epc_scat_channel_rank{self.rank}.npy"
         filepath = os.path.join(folder_path, filename)
@@ -297,7 +301,8 @@ class _TransportSolverMixin:
         if self.rank == 0:
             print(f"Reading {label} scattering rate from {path}")
             rate_ir = self._read_rate_file(path, [nbands, nks_ibz])
-        rate_ir = self.comm.bcast(rate_ir, root=0)
+        with section("MPI", "broadcast_rates"):
+            rate_ir = self.comm.bcast(rate_ir, root=0)
         return rate_ir
 
     def _merge_rate_files(self, path_a:str, path_b:str, label_a:str, label_b:str, nbands:int, nks_ibz:int):
@@ -329,7 +334,8 @@ class _TransportSolverMixin:
             rate_ir = rate_a + rate_b
             del rate_a, rate_b
             rate_ir[np.abs(rate_ir) < QTcts.TENPM160] = np.inf
-        rate_ir = self.comm.bcast(rate_ir, root=0)
+        with section("MPI", "broadcast_rates"):
+            rate_ir = self.comm.bcast(rate_ir, root=0)
         return rate_ir
 
     @timed("Transport")
@@ -404,12 +410,14 @@ class _TransportSolverMixin:
         sigma_serta = np.zeros(shape_33)
         sigma_See_serta = np.zeros(shape_33)
         if self.comm is not None:
-            self.comm.Allreduce(sigma_temp, sigma_serta, op=MPI.SUM)
-            self.comm.Allreduce(sigma_See_temp, sigma_See_serta, op=MPI.SUM)
+            with section("MPI", "reduce_erta"):
+                self.comm.Allreduce(sigma_temp, sigma_serta, op=MPI.SUM)
+                self.comm.Allreduce(sigma_See_temp, sigma_See_serta, op=MPI.SUM)
         if not is_metal:
             mobility_serta = np.zeros(shape_33)
             if self.comm is not None:
-                self.comm.Allreduce(mobility_temp, mobility_serta, op=MPI.SUM)
+                with section("MPI", "reduce_erta"):
+                    self.comm.Allreduce(mobility_temp, mobility_serta, op=MPI.SUM)
         Seebeck_serta = np.linalg.pinv(sigma_serta) @ sigma_See_serta / self.temperature / QTcts.HARTREEtoKELVIN * QTcts.HARTREEtoEV
 
         if not is_collinear and self.spinor_mode == 'none':
@@ -582,6 +590,7 @@ class _TransportSolverMixin:
                 print(' ' * 18 + f"Warning: reached max iteration {self.ibte_cycle} with error = {error:.4e}")
             print('=' * 100)
 
+    @timed("Electron")
     def _compute_eigen_velocity_local(self, k_grid_local:np.ndarray, nbands:int):
         """
         Compute local eigenvalues and band velocities for k-points assigned to this MPI rank.

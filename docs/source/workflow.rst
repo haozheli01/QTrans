@@ -238,7 +238,7 @@ module imports, initialization, calculation and the final timing exchange.
 For example, the first ``grad-epc`` step generates supercells during
 ``_initial_grad_epc``, inside initialization.
 
-Each row accumulates all calls to a major function or stage. Times include
+The log groups calls by their parent stage in a tree. Times include
 child calls, external programs and any MPI waits inside that stage. Divide
 the row time by the job wall time to obtain ``PER/%``. Nested rows overlap,
 so their percentages can add up to more than 100%.
@@ -248,9 +248,14 @@ so their percentages can add up to more than 100%.
   the ``RANKS`` processes that executed the stage. ``MAX_RANK`` identifies
   the slowest participant. Its time determines ``PER/%``, its call count
   appears in ``CALLS``, and ``AVG/s`` is its average time per call.
+  The slowest rank can differ between rows, so avoid subtracting their
+  maxima. MPI timings include waiting for other ranks.
+* For batched matrix assembly and diagonalization, ``CALLS`` counts blocks
+  of k or q points.
 
-Rank 0 writes the same statistics at full precision to ``time.json`` in
-``basic.outdir``. Subsequent runs use ``time-1.json``, ``time-2.json`` and
+Rank 0 writes full-precision statistics to ``time.json`` in ``basic.outdir``,
+combining calls to the same module and function across all parents.
+Subsequent runs use ``time-1.json``, ``time-2.json`` and
 so on. Each record in ``timings`` contains the module, function, timings,
 call count and rank statistics. In serial runs both ``max_s`` and ``mean_s``
 equal the cumulative time.

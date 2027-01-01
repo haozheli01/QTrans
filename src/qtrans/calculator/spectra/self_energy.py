@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from qtrans.core.constants import QTcts
+from qtrans.core.timing import timed
 from qtrans.io.filesystem import check_path_exist
 from qtrans.numerics.gaussian import w0gauss
 import numpy as np
@@ -66,6 +67,7 @@ class _SelfEnergyMixin:
                         self_energies_symm[ik, iband] = self_energies[ik, iband]
         return self_energies_symm
 
+    @timed("IO")
     def _output_spectrum_func(self, type_prefix:str, xp_dist:np.ndarray, omega_list:np.ndarray, spectrum_func:np.ndarray):
         sf_shape = spectrum_func.shape
         nps, nomegas = sf_shape[-2], sf_shape[-1]
@@ -94,6 +96,7 @@ class _SelfEnergyMixin:
         except Exception as e:
             raise IOError(f"Error(6011): Failed to write {filepath}: {e}")
 
+    @timed("IO")
     def _read_self_energy_file(self, folder_path:str, type_prefix:str='electron'):
         nks = len(self.high_symmetry_k_vecs)
         is_exist = check_path_exist(folder_path, 'dir')
@@ -145,6 +148,7 @@ class _SelfEnergyMixin:
         except Exception as e:
             raise IOError(f"Error(6012): Failed to write {filepath}: {e}")
 
+    @timed("IO")
     def _output_self_energy(self, type_prefix:str, p_grid:np.ndarray, self_energies:np.ndarray, omega_list:np.ndarray=None):
         if omega_list is None:
             self._output_self_energy_point(type_prefix, p_grid, self_energies)
