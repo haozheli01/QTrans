@@ -52,6 +52,7 @@ Blocks
             :ref:`k_batch_mem <cal_k_batch_mem>`,
             :ref:`electron_cache_mem <cal_electron_cache_mem>`,
             :ref:`epc_cache_mem <cal_epc_cache_mem>`,
+            :ref:`epc_mesh_reuse <cal_epc_mesh_reuse>`,
             :ref:`soc_switch <cal_soc_switch>`,
             :ref:`magnetic_type <cal_magnetic_type>`,
             :ref:`magnetic_tolerance <cal_magnetic_tolerance>`,
@@ -137,6 +138,7 @@ Blocks
         **Block <superconductivity>:**
 
             :ref:`sc_method <cal_sc_method>`,
+            :ref:`pairing_mesh_reuse <cal_pairing_mesh_reuse>`,
             :ref:`mus <cal_mus>`,
             :ref:`omega_range <cal_omega_range_sc>`,
             :ref:`omega_step <cal_omega_step_sc>`
@@ -375,6 +377,58 @@ advanced block
 
 :ref:`Back to top <cal_title_keywords>`
 
+.. _cal_epc_mesh_reuse:
+.. param-card:: epc_mesh_reuse
+   :options: True | False
+   :default: True
+   :block: advanced
+
+    Share electronic states across regular q grids. Each rank keeps its
+    local phonon modes and q weights. QTrans distributes distinct unwrapped
+    k+q points separately, returns selected states to the requesting ranks,
+    and groups initial states to reuse electron-phonon projections.
+
+    Supported nonmagnetic calculations use the **auto** electronic solver
+    without SOC. The following workflows use sparse gradients, except for
+    **pomega**, which only needs electronic energies.
+
+    * **band** with **disp_renormalize** and electron self-energy supports
+      arbitrary k paths and optional :ref:`SE_mode_resolved <cal_SE_mode_resolved>`.
+      The Fermi mesh does not determine the path spacing. If no two active
+      path points differ by an integer number of q steps along every axis,
+      QTrans processes projection tiles locally without exchanging waves.
+      The self-energy uses the probe energy range and phonon frequencies.
+    * **superconductivity** additionally requires
+      :ref:`pairing_mesh_reuse <cal_pairing_mesh_reuse>`.
+    * **transport_spectrum** retains the velocity factors and the Fermi
+      window. If the selected initial states exceed the batch budget,
+      QTrans broadcasts the initial states one rank at a time.
+    * **conductivity** and **resistivity** retain the ERTA or IBTE energy
+      windows and phonon matching. Commensurate meshes can preselect pairs
+      with the IBZ table. Final scattering rates use directly solved energies.
+    * **pomega** exchanges only the energies needed for the phase-space sum.
+
+    Monte Carlo transport, long-range scattering corrections and spinor
+    calculations retain their existing loops. A restart that already
+    contains the requested strengths bypasses the electronic sweep.
+
+    .. code-block:: yaml
+
+        advanced:
+          epc_mesh_reuse: True
+          q_split_mode: hash-cyclic
+          epc_cache_mem: 256
+          k_batch_mem: 256
+
+    Set **epc_mesh_reuse** to **False** for a comparison with the original
+    loops. Use a fresh output directory. Changing the execution order can
+    affect floating-point rounding, particularly for degenerate bands.
+    Small grids or few repeated states may give little speedup. The local
+    :ref:`electron_cache_mem <cal_electron_cache_mem>` budget is independent
+    of distributed state reuse.
+
+:ref:`Back to top <cal_title_keywords>`
+
 .. _cal_epc_cache_mem:
 .. param-card:: epc_cache_mem
    :options: Non-negative integer (MiB)
@@ -585,7 +639,9 @@ dispersion block
    :block: dispersion
 
     If **True**, calculate the spectral function along the selected electron
-    or phonon path. For phonons, QTrans integrates electronic transitions
+    or phonon path. For electrons, see the path-specific behavior of
+    :ref:`epc_mesh_reuse <cal_epc_mesh_reuse>`.
+    For phonons, QTrans integrates electronic transitions
     over the k mesh at each path point and writes ``phonon.spectrum`` and
     ``self_energy/phonon-se-*.dat``. The sparse phonon self-energy path
     supports scalar and spinor wavefunctions, including SOC. Separate
@@ -1247,6 +1303,51 @@ superconductivity block
     Specifies the method used for superconductivity calculation.
 
     - ``allen_dynes``: Allen-Dynes modified McMillan equation
+
+:ref:`Back to top <cal_title_keywords>`
+
+.. _cal_pairing_mesh_reuse:
+.. param-card:: pairing_mesh_reuse
+   :options: True | False
+   :default: True
+   :block: superconductivity
+
+    Reuse final electronic states across MPI ranks when building the pairing
+    spectrum for Allen–Dynes or isotropic FSR Eliashberg calculations.
+    Both this flag and :ref:`epc_mesh_reuse <cal_epc_mesh_reuse>` must be enabled. This
+    requires a nonmagnetic, non-SOC regular mesh, sparse gradients, the
+    automatic electronic solver and the native batch path. Other cases use
+    the original loop over q points.
+
+    QTrans identifies equal **unwrapped** k+q sums using integer grid
+    addresses. In the advanced block, ``q_split_mode: hash-cyclic`` (default)
+    distributes q points across ranks in a deterministic shuffled order.
+    Use ``q_split_mode: contiguous`` for consecutive q ranges. Both layouts
+    keep the original q order in the restart file. The q partition controls
+    phonons and EPC accumulation. Electronic work is distributed independently.
+
+    When each k dimension is divisible by its corresponding q dimension,
+    screening uses the existing
+    energy table. Other meshes use an energy-only calculation at each
+    distinct final point before requesting candidate wavefunctions. The
+    original energy window is applied to the returned states.
+
+    The :ref:`epc_cache_mem <cal_epc_cache_mem>` budget controls initial
+    projection tiles. :ref:`k_batch_mem <cal_k_batch_mem>` guides the sizes of
+    solver batches and exchange buffers. These are per-rank budgets and do
+    not limit total process memory. Large groups may need multiple passes.
+    The separate :ref:`electron_cache_mem <cal_electron_cache_mem>` cache
+    still matches exact Cartesian coordinates locally.
+
+    Use **False** to compare against the original q loop, for example when
+    few addresses repeat or communication dominates. Different orders of
+    floating-point operations can change the last digits. Verify the band
+    window near degeneracies. An EPC restart bypasses both paths.
+
+    .. code-block:: yaml
+
+        superconductivity:
+          pairing_mesh_reuse: True
 
 :ref:`Back to top <cal_title_keywords>`
 

@@ -158,6 +158,7 @@ block_name2:
 <a class="reference internal" href="#cal-k-batch-mem"><span class="std std-ref">k_batch_mem</span></a>,
 <a class="reference internal" href="#cal-electron-cache-mem"><span class="std std-ref">electron_cache_mem</span></a>,
 <a class="reference internal" href="#cal-epc-cache-mem"><span class="std std-ref">epc_cache_mem</span></a>,
+<a class="reference internal" href="#cal-epc-mesh-reuse"><span class="std std-ref">epc_mesh_reuse</span></a>,
 <a class="reference internal" href="#cal-soc-switch"><span class="std std-ref">soc_switch</span></a>,
 <a class="reference internal" href="#cal-magnetic-type"><span class="std std-ref">magnetic_type</span></a>,
 <a class="reference internal" href="#cal-magnetic-tolerance"><span class="std std-ref">magnetic_tolerance</span></a>,
@@ -243,6 +244,7 @@ block_name2:
 <p><strong>Block &lt;superconductivity&gt;:</strong></p>
 <blockquote>
 <div><p><a class="reference internal" href="#cal-sc-method"><span class="std std-ref">sc_method</span></a>,
+<a class="reference internal" href="#cal-pairing-mesh-reuse"><span class="std std-ref">pairing_mesh_reuse</span></a>,
 <a class="reference internal" href="#cal-mus"><span class="std std-ref">mus</span></a>,
 <a class="reference internal" href="#cal-omega-range-sc"><span class="std std-ref">omega_range</span></a>,
 <a class="reference internal" href="#cal-omega-step-sc"><span class="std std-ref">omega_step</span></a></p>
@@ -462,6 +464,53 @@ remains available. See <a class="reference internal" href="../workflow.html#elec
 </div>
 <div class="param-block">advanced</div></div>
 <p><a class="reference internal" href="#cal-title-keywords"><span class="std std-ref">Back to top</span></a></p>
+<div class="param-card advanced docutils container" id="cal-epc-mesh-reuse">
+<div class="param-header">epc_mesh_reuse</div><div class="param-meta">Options: <code>True | False</code><br>Default: <code>True</code></div><div class="param-desc docutils container">
+<blockquote>
+<div><p>Share electronic states across regular q grids. Each rank keeps its
+local phonon modes and q weights. QTrans distributes distinct unwrapped
+k+q points separately, returns selected states to the requesting ranks,
+and groups initial states to reuse electron-phonon projections.</p>
+<p>Supported nonmagnetic calculations use the <strong>auto</strong> electronic solver
+without SOC. The following workflows use sparse gradients, except for
+<strong>pomega</strong>, which only needs electronic energies.</p>
+<ul class="simple">
+<li><p><strong>band</strong> with <strong>disp_renormalize</strong> and electron self-energy supports
+arbitrary k paths and optional <a class="reference internal" href="#cal-se-mode-resolved"><span class="std std-ref">SE_mode_resolved</span></a>.
+The Fermi mesh does not determine the path spacing. If no two active
+path points differ by an integer number of q steps along every axis,
+QTrans processes projection tiles locally without exchanging waves.
+The self-energy uses the probe energy range and phonon frequencies.</p></li>
+<li><p><strong>superconductivity</strong> additionally requires
+<a class="reference internal" href="#cal-pairing-mesh-reuse"><span class="std std-ref">pairing_mesh_reuse</span></a>.</p></li>
+<li><p><strong>transport_spectrum</strong> retains the velocity factors and the Fermi
+window. If the selected initial states exceed the batch budget,
+QTrans broadcasts the initial states one rank at a time.</p></li>
+<li><p><strong>conductivity</strong> and <strong>resistivity</strong> retain the ERTA or IBTE energy
+windows and phonon matching. Commensurate meshes can preselect pairs
+with the IBZ table. Final scattering rates use directly solved energies.</p></li>
+<li><p><strong>pomega</strong> exchanges only the energies needed for the phase-space sum.</p></li>
+</ul>
+<p>Monte Carlo transport, long-range scattering corrections and spinor
+calculations retain their existing loops. A restart that already
+contains the requested strengths bypasses the electronic sweep.</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">advanced</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">epc_mesh_reuse</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
+<span class="w">  </span><span class="nt">q_split_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hash-cyclic</span>
+<span class="w">  </span><span class="nt">epc_cache_mem</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">256</span>
+<span class="w">  </span><span class="nt">k_batch_mem</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">256</span>
+</pre></div>
+</div>
+<p>Set <strong>epc_mesh_reuse</strong> to <strong>False</strong> for a comparison with the original
+loops. Use a fresh output directory. Changing the execution order can
+affect floating-point rounding, particularly for degenerate bands.
+Small grids or few repeated states may give little speedup. The local
+<a class="reference internal" href="#cal-electron-cache-mem"><span class="std std-ref">electron_cache_mem</span></a> budget is independent
+of distributed state reuse.</p>
+</div></blockquote>
+</div>
+<div class="param-block">advanced</div></div>
+<p><a class="reference internal" href="#cal-title-keywords"><span class="std std-ref">Back to top</span></a></p>
 <div class="param-card advanced docutils container" id="cal-epc-cache-mem">
 <div class="param-header">epc_cache_mem</div><div class="param-meta">Options: <code>Non-negative integer (MiB)</code><br>Default: <code>256</code></div><div class="param-desc docutils container">
 <blockquote>
@@ -637,7 +686,9 @@ Read <a class="reference internal" href="../theory/smear_method.html#tutorial-sm
 <div class="param-header">disp_renormalize</div><div class="param-meta">Options: <code>True | False</code><br>Default: <code>False</code></div><div class="param-desc docutils container">
 <blockquote>
 <div><p>If <strong>True</strong>, calculate the spectral function along the selected electron
-or phonon path. For phonons, QTrans integrates electronic transitions
+or phonon path. For electrons, see the path-specific behavior of
+<a class="reference internal" href="#cal-epc-mesh-reuse"><span class="std std-ref">epc_mesh_reuse</span></a>.
+For phonons, QTrans integrates electronic transitions
 over the k mesh at each path point and writes <code class="docutils literal notranslate"><span class="pre">phonon.spectrum</span></code> and
 <code class="docutils literal notranslate"><span class="pre">self_energy/phonon-se-*.dat</span></code>. The sparse phonon self-energy path
 supports scalar and spinor wavefunctions, including SOC. Separate
@@ -1190,6 +1241,44 @@ for semiconductor mobility. This parameter is only effective when
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">allen_dynes</span></code>: Allen-Dynes modified McMillan equation</p></li>
 </ul>
+</div></blockquote>
+</div>
+<div class="param-block">superconductivity</div></div>
+<p><a class="reference internal" href="#cal-title-keywords"><span class="std std-ref">Back to top</span></a></p>
+<div class="param-card superconductivity docutils container" id="cal-pairing-mesh-reuse">
+<div class="param-header">pairing_mesh_reuse</div><div class="param-meta">Options: <code>True | False</code><br>Default: <code>True</code></div><div class="param-desc docutils container">
+<blockquote>
+<div><p>Reuse final electronic states across MPI ranks when building the pairing
+spectrum for Allen–Dynes or isotropic FSR Eliashberg calculations.
+Both this flag and <a class="reference internal" href="#cal-epc-mesh-reuse"><span class="std std-ref">epc_mesh_reuse</span></a> must be enabled. This
+requires a nonmagnetic, non-SOC regular mesh, sparse gradients, the
+automatic electronic solver and the native batch path. Other cases use
+the original loop over q points.</p>
+<p>QTrans identifies equal <strong>unwrapped</strong> k+q sums using integer grid
+addresses. In the advanced block, <code class="docutils literal notranslate"><span class="pre">q_split_mode:</span> <span class="pre">hash-cyclic</span></code> (default)
+distributes q points across ranks in a deterministic shuffled order.
+Use <code class="docutils literal notranslate"><span class="pre">q_split_mode:</span> <span class="pre">contiguous</span></code> for consecutive q ranges. Both layouts
+keep the original q order in the restart file. The q partition controls
+phonons and EPC accumulation. Electronic work is distributed independently.</p>
+<p>When each k dimension is divisible by its corresponding q dimension,
+screening uses the existing
+energy table. Other meshes use an energy-only calculation at each
+distinct final point before requesting candidate wavefunctions. The
+original energy window is applied to the returned states.</p>
+<p>The <a class="reference internal" href="#cal-epc-cache-mem"><span class="std std-ref">epc_cache_mem</span></a> budget controls initial
+projection tiles. <a class="reference internal" href="#cal-k-batch-mem"><span class="std std-ref">k_batch_mem</span></a> guides the sizes of
+solver batches and exchange buffers. These are per-rank budgets and do
+not limit total process memory. Large groups may need multiple passes.
+The separate <a class="reference internal" href="#cal-electron-cache-mem"><span class="std std-ref">electron_cache_mem</span></a> cache
+still matches exact Cartesian coordinates locally.</p>
+<p>Use <strong>False</strong> to compare against the original q loop, for example when
+few addresses repeat or communication dominates. Different orders of
+floating-point operations can change the last digits. Verify the band
+window near degeneracies. An EPC restart bypasses both paths.</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">superconductivity</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">pairing_mesh_reuse</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
+</pre></div>
+</div>
 </div></blockquote>
 </div>
 <div class="param-block">superconductivity</div></div>
