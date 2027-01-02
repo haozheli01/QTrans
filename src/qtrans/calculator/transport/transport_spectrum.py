@@ -2,6 +2,7 @@
 
 from mpi4py import MPI
 from qtrans.calculator.electrons import band_states, window_states
+from qtrans.calculator.epc_mesh import StateSelection, mesh_enabled, partition_q, run_mesh
 from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
 from qtrans.core.timing import section, timed
 from qtrans.core.constants import QTcts
@@ -10,6 +11,36 @@ from qtrans.extensions import transport_eliashberg_function_cal_EPC_iso_helper_s
 from qtrans.numerics.gaussian import w0gauss
 from qtrans.parallel.mpi import print_peak_memeory
 import numpy as np
+
+
+def _spectrum_mesh(calc, k_parts, eigen, waves, velocities, q_local, projector, add):
+    """Replicate only contributing initial FBZ states within the rank budget."""
+    if not mesh_enabled(calc):
+        return None
+    active = (abs(eigen - calc.efermi) < calc.e_thr).any(axis=0)
+    count = calc.comm.allreduce(int(active.sum()), op=MPI.SUM)
+    bytes_per_k = 24 + len(calc.bands_indices) * (32 + 16 * calc.norbs)
+    # Allow space for both the gathered chunks and concatenated arrays.
+    if 2 * count * bytes_per_k > calc.k_batch_mem * 1024**2:
+        return None
+    parts = calc.comm.allgather((k_parts[calc.rank][active], eigen[:, active].T,
+                                 waves[active].astype(complex, copy=False), velocities[active]))
+    k, eig, wave, velocity = (np.concatenate(rows) for rows in zip(*parts))
+    del parts
+    masks = abs(eig - calc.efermi) < calc.e_thr
+    phases = np.exp(QTcts.JTWOPI * (k @ calc.nbr_shift_of_cell_sc.T))
+
+    def accept(e, margin):
+        distance = abs(e - calc.efermi)
+        return ((distance <= calc.e_thr + margin) if margin else
+                (distance < calc.e_thr)).any(axis=1)
+
+    def accumulate(iq, ids, energy, final):
+        for ik, e, w in zip(ids, energy, final):
+            add(ik, k[ik], eig[ik], wave[ik], masks[ik], velocity[ik], phases[ik], iq, e, w)
+
+    return run_mesh(calc, k, q_local, StateSelection(accept), accumulate,
+                    projector=projector, costs=masks.sum(axis=1))
 
 
 class _TransportSpectrumMixin:
@@ -504,6 +535,9 @@ class _TransportSpectrumMixin:
         # weights_q_local: shape (nqs_local, )
         # freq_grid: shape (nqs_local, nbranches)
         # boson_vecs: shape (nqs_local, nbranches, natoms_uc, 3)
+        q_grid, order = partition_q(self, q_grid, mesh_enabled(self))
+        if mesh_enabled(self):
+            self.weight_q = np.asarray(self.weight_q)[order]
         efocus_threshold, k_grid_all, eigen, eigen_vecs, vnks, q_grid_local, _, freq_grid, phon_vecs, fermi_speed = \
             self._transport_prepare(k_grid, q_grid, self.bands_indices, self.efermi, is_metal=True)
         fermi_speed = np.sqrt(fermi_speed * (self.weight_k / 2) / dos_ef) # Because of dos_ef = dos per spin, thus weight_k should not count twice!!!
@@ -526,52 +560,59 @@ class _TransportSpectrumMixin:
 
         # calculate electron-phonon coupling strength
         projector = SparseProjector(self, self.grad_mat, complex_data=self.spinor_mode == 'nc')
-        ik_all = -1
-        for send_rank in range(self.rank_size):
-            with section("MPI", "broadcast_initial_states"):
-                eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
-            for ik, k in enumerate(k_grid_all[send_rank]):
-                ik_all += 1
-                eig_k, wave_k = eigen_recv[:, ik], eigen_vecs_recv[ik]
-                enk_match_table = np.abs(eig_k - self.efermi) < self.e_thr
-                if not enk_match_table.any():
-                    continue
-                vnk = vnks_recv[ik]
-                # vnk = vnk / np.linalg.norm(vnk, axis=1)[:,None]
-                phase_k = np.exp(QTcts.JTWOPI * (self.nbr_shift_of_cell_sc @ k)) # shape: (ncells,)
-                states = window_states(self, k, q_grid_local, self.bands_indices,
-                                       self.efermi - self.e_thr, self.efermi + self.e_thr)
-                for iq, (eig_kpq, wave_kpq) in states:
-                    q = q_grid_local[iq]
-                    kpq = k + q
-                    emkq_match_table = np.abs(eig_kpq - self.efermi) < self.e_thr
-                    if not emkq_match_table.any():
+
+        def add(ik_all, k, eig_k, wave_k, enk_match_table, vnk, phase_k,
+                iq, eig_kpq, wave_kpq):
+            q = q_grid_local[iq]
+            kpq = k + q
+            emkq_match_table = np.abs(eig_kpq - self.efermi) < self.e_thr
+            if not emkq_match_table.any():
+                return
+            vmkq = self._vel_nk_cal_from_HS(eig_kpq.reshape(nbands,1), wave_kpq.reshape(1,nbands,self.norbs), kpq) # (1, nbands, 3)
+            vmkq = vmkq[0]
+            epc_strengths_q = np.zeros((self.natoms*3,), dtype=float, order='C')
+            epc_strengths_tr_q = np.zeros((self.natoms*3,), dtype=float, order='C')
+            # phonon spectrum
+            freq = freq_grid[iq]
+            phvec_wap = phvec_waps_all[iq] # shape (nbranches, natoms, 3)
+            # cal epc
+            phase_kpq = phase_k * phase_q_all[:, iq] # shape: (ncells,)
+            projected = projector.single_args(ik_all, phase_k, phase_kpq, wave_k, wave_kpq,
+                                       freq, phvec_wap, initial=enk_match_table,
+                                       final=emkq_match_table)
+            transport_eliashberg_function_cal_EPC_iso_helper_sparse(
+                np.ascontiguousarray(freq), atomic_mass, phvec_wap,
+                np.ascontiguousarray(phase_k), np.ascontiguousarray(phase_kpq), self.grad_mat, np.ascontiguousarray(wave_k),
+                np.ascontiguousarray(wave_kpq), np.ascontiguousarray(enk_match_table), np.ascontiguousarray(emkq_match_table), np.ascontiguousarray(eig_k),
+                np.ascontiguousarray(eig_kpq), np.ascontiguousarray(vnk), np.ascontiguousarray(vmkq), epc_strengths_q, epc_strengths_tr_q,
+                self.phonon_frequency_cutoff, self.inv_smeark, self.efermi, *projected)
+            del projected
+            epc_strengths[iq] = epc_strengths[iq] + epc_strengths_q
+            epc_strengths_tr[iq] = epc_strengths_tr[iq] + epc_strengths_tr_q
+
+        stats = _spectrum_mesh(self, k_grid_all, eigen, eigen_vecs, vnks,
+                               q_grid_local, projector, add)
+        if stats is None:
+            ik_all = -1
+            for send_rank in range(self.rank_size):
+                with section("MPI", "broadcast_initial_states"):
+                    eigen_vecs_recv, eigen_recv, vnks_recv = self.comm.bcast((eigen_vecs, eigen, vnks), root=send_rank)
+                for ik, k in enumerate(k_grid_all[send_rank]):
+                    ik_all += 1
+                    eig_k, wave_k = eigen_recv[:, ik], eigen_vecs_recv[ik]
+                    enk_match_table = np.abs(eig_k - self.efermi) < self.e_thr
+                    if not enk_match_table.any():
                         continue
-                    # vmkq
-                    vmkq = self._vel_nk_cal_from_HS(eig_kpq.reshape(nbands,1), wave_kpq.reshape(1,nbands,self.norbs), kpq) # (1, nbands, 3)
-                    vmkq = vmkq[0]
-                    # vmkq = vmkq / np.linalg.norm(vmkq, axis=1)[:,None]
-                    epc_strengths_q = np.zeros((self.natoms*3,), dtype=float, order='C')
-                    epc_strengths_tr_q = np.zeros((self.natoms*3,), dtype=float, order='C')
-                    # phonon spectrum
-                    freq = freq_grid[iq]
-                    phvec_wap = phvec_waps_all[iq] # shape (nbranches, natoms, 3)
-                    # cal epc
-                    phase_kpq = phase_k * phase_q_all[:, iq] # shape: (ncells,)
-                    projected = projector.single_args(ik_all, phase_k, phase_kpq, wave_k, wave_kpq,
-                                               freq, phvec_wap, initial=enk_match_table,
-                                               final=emkq_match_table)
-                    transport_eliashberg_function_cal_EPC_iso_helper_sparse(
-                        np.ascontiguousarray(freq), atomic_mass, phvec_wap,
-                        np.ascontiguousarray(phase_k), np.ascontiguousarray(phase_kpq), self.grad_mat, np.ascontiguousarray(wave_k),
-                        np.ascontiguousarray(wave_kpq), np.ascontiguousarray(enk_match_table), np.ascontiguousarray(emkq_match_table), np.ascontiguousarray(eig_k),
-                        np.ascontiguousarray(eig_kpq), np.ascontiguousarray(vnk), np.ascontiguousarray(vmkq), epc_strengths_q, epc_strengths_tr_q,
-                        self.phonon_frequency_cutoff, self.inv_smeark, self.efermi, *projected)
-                    del projected
-                    epc_strengths[iq] = epc_strengths[iq] + epc_strengths_q
-                    epc_strengths_tr[iq] = epc_strengths_tr[iq] + epc_strengths_tr_q
-            if self.rank==0:
-                logger.step(send_rank+1)
+                    vnk = vnks_recv[ik]
+                    # vnk = vnk / np.linalg.norm(vnk, axis=1)[:,None]
+                    phase_k = np.exp(QTcts.JTWOPI * (self.nbr_shift_of_cell_sc @ k)) # shape: (ncells,)
+                    states = window_states(self, k, q_grid_local, self.bands_indices,
+                                           self.efermi - self.e_thr, self.efermi + self.e_thr)
+                    for iq, (eig_kpq, wave_kpq) in states:
+                        add(ik_all, k, eig_k, wave_k, enk_match_table, vnk,
+                            phase_k, iq, eig_kpq, wave_kpq)
+                if self.rank==0:
+                    logger.step(send_rank+1)
         # epc_strengths / freq_qv is the lambda
         epc_strengths = epc_strengths * self.weight_k / dos_ef
         epc_strengths_tr = epc_strengths_tr * self.weight_k / dos_ef

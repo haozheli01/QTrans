@@ -89,6 +89,21 @@ def get_rank_indices(data_len: int, rank_id: int, rank_size: int,
     raise ValueError(f"Unsupported q_split_mode={split_mode!r}.")
 
 
+def _hashed_q_order(q_grid, q_size):
+    """Identical q ownership for replicated grids and root-only scatters."""
+    if q_size is None:
+        hash_input = np.arange(len(q_grid), dtype=np.uint64)
+    else:
+        q_size = np.asarray(q_size, dtype=np.int64)
+        if q_size.shape != (3,) or np.any(q_size < 1):
+            raise ValueError("q_size must contain three positive integers.")
+        q_coords = np.rint(np.mod(q_grid, 1.0) * q_size[None, :]).astype(np.int64)
+        q_coords = np.mod(q_coords, q_size[None, :]).astype(np.uint64)
+        qs = q_size.astype(np.uint64)
+        hash_input = q_coords[:, 0] + qs[0] * (q_coords[:, 1] + qs[1] * q_coords[:, 2])
+    return np.argsort(_splitmix64(hash_input), kind="stable")
+
+
 def get_q_rank_indices(q_grid: np.ndarray, rank_id: int, rank_size: int,
                        split_mode: str = "hash-cyclic",
                        q_size: Union[np.ndarray, Sequence[int], None] = None) -> np.ndarray:
@@ -105,17 +120,7 @@ def get_q_rank_indices(q_grid: np.ndarray, rank_id: int, rank_size: int,
         raise ValueError("rank_size must be positive.")
     if not (0 <= rank_id < rank_size):
         raise ValueError("rank_id is outside [0, rank_size).")
-    if q_size is None:
-        hash_input = np.arange(len(q_grid), dtype=np.uint64)
-    else:
-        q_size = np.asarray(q_size, dtype=np.int64)
-        if q_size.shape != (3,) or np.any(q_size < 1):
-            raise ValueError("q_size must contain three positive integers.")
-        q_coords = np.rint(np.mod(q_grid, 1.0) * q_size[None, :]).astype(np.int64)
-        q_coords = np.mod(q_coords, q_size[None, :]).astype(np.uint64)
-        qs = q_size.astype(np.uint64)
-        hash_input = q_coords[:, 0] + qs[0] * (q_coords[:, 1] + qs[1] * q_coords[:, 2])
-    permutation = np.argsort(_splitmix64(hash_input), kind="stable")
+    permutation = _hashed_q_order(q_grid, q_size)
     return permutation[rank_id::rank_size].copy()
 
 
@@ -139,18 +144,7 @@ def get_q_rank_index_parts(q_grid: np.ndarray, rank_size: int,
         return list(np.array_split(indices, rank_size))
     if mode != 'hash-cyclic':
         raise ValueError(f'Unsupported q_split_mode={split_mode!r}.')
-    if q_size is None:
-        hash_input = np.arange(len(q_grid), dtype=np.uint64)
-    else:
-        q_size = np.asarray(q_size, dtype=np.int64)
-        if q_size.shape != (3,) or np.any(q_size < 1):
-            raise ValueError('q_size must contain three positive integers.')
-        q_coords = np.rint(np.mod(q_grid, 1.0) * q_size[None, :]).astype(np.int64)
-        q_coords = np.mod(q_coords, q_size[None, :]).astype(np.uint64)
-        qs = q_size.astype(np.uint64)
-        hash_input = q_coords[:, 0] + qs[0] * (
-            q_coords[:, 1] + qs[1] * q_coords[:, 2])
-    permutation = np.argsort(_splitmix64(hash_input), kind='stable')
+    permutation = _hashed_q_order(q_grid, q_size)
     return [permutation[rank::rank_size] for rank in range(rank_size)]
 
 

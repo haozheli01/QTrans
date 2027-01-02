@@ -76,6 +76,7 @@ class InputParameterError(Exception):
     5034: The 'epc_cache_mem' in <advanced> block must be a non-negative integer in MiB.
     5035: The 'electron_solver' in <advanced> must be 'auto' or 'legacy'.
     5036: The 'electron_cache_mem' in <advanced> block must be a non-negative integer in MiB.
+    5037: The 'epc_mesh_reuse' in <advanced> must be a boolean.
     5041: The 'supercell_matrix' in <phonon> block must be a 3*3 float matrix.
     5042: The file specified by 'unitcell_filename' in the <phonon> block does not exist or is not readable.
     5043: The file specified by 'force_infos_filename' in the <phonon> block does not exist or is not readable.
@@ -171,7 +172,7 @@ class InputParameterError(Exception):
     5262: The file specified by 'fbd_rate_file' in the <breakdown> block does not exist or is not readable.
     5263: The 'fbd_effective_mass' in <breakdown> block must be a positive number.
     5264: The 'fbd_exp_bandgap' in <breakdown> block must be a positive number.
-    5265: ...
+    5265: The 'pairing_mesh_reuse' flag must be a boolean.
     5281: The 'over_band_edge' in <boltzmann> block must be a number.
     5282: The 'ncarrier' in <boltzmann> block must be a number.
     5283: The 'temperature_lat' in <boltzmann> block must be a positive number.

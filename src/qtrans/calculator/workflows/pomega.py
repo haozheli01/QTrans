@@ -1,7 +1,8 @@
-"""Pairing-spectrum calculation workflow."""
+"""Electronic phase space on a phonon frequency grid."""
 
 from mpi4py import MPI
 from qtrans.calculator.electrons import band_energies
+from qtrans.calculator.epc_mesh import StateSelection, mesh_enabled, partition_q, run_mesh
 from qtrans.core.timing import timed
 from qtrans.core.constants import QTcts
 from qtrans.core.logging import log
@@ -10,6 +11,34 @@ from qtrans.numerics.gaussian import w0gauss
 from qtrans.parallel.mpi import print_peak_memeory
 import numpy as np
 import os
+
+
+def _phase_space_mesh(calc, local, q_local, branch_masks, strengths):
+    """Band sums only. No gradient, eigenvector or symmetry-table lookup."""
+    if not mesh_enabled(calc):
+        return None
+    parts = calc.comm.allgather(local)
+    k = np.concatenate([x[0] for x in parts])
+    initial = np.concatenate([x[1].T for x in parts])
+    weights = np.concatenate([x[2] for x in parts])
+    valid = np.flatnonzero(branch_masks.any(axis=1))
+
+    def band_sum(e):
+        delta = w0gauss((e - calc.efermi) * calc.inv_smeark) * calc.inv_smeark
+        return (delta * (abs(e - calc.efermi) < calc.e_thr)).sum(axis=1)
+
+    def accept(e, margin):
+        return (abs(e - calc.efermi) < calc.e_thr).any(axis=1)
+
+    initial_sum = band_sum(initial)
+
+    def accumulate(iq, ids, energy, waves):
+        q = valid[iq]
+        factor = initial_sum[ids] * band_sum(energy) * weights[ids]
+        strengths[q, branch_masks[q]] += factor.sum()
+
+    return run_mesh(calc, k, q_local[valid], StateSelection(accept, energies_only=True),
+                    accumulate)
 
 
 class _PomegaMixin:
@@ -107,6 +136,7 @@ class _PomegaMixin:
         k_grid, self.weight_k = self._get_ir_reciprocal_mesh(self.k_size, auxiliary_info=False)
         q_grid = self._get_monkhorst_pack(self.q_size, return_frac=True)
 
+        q_grid, q_order = partition_q(self, q_grid, mesh_enabled(self))
         nks_fbz = self.k_size[0] * self.k_size[1] * self.k_size[2]
         nks_ibz = len(k_grid)
         nqs = len(q_grid)
@@ -193,61 +223,63 @@ class _PomegaMixin:
             epc_strengths = np.zeros((nqs_local, nbranches))
         # Precompute: filter valid q indices (nonzero q and at least one valid branch)
         branch_masks = freq_grid >= self.phonon_frequency_cutoff  # (nqs_local, nbranches)
-        has_valid_branch = np.any(branch_masks, axis=1)  # (nqs_local,)
-        valid_q_indices = np.where(has_valid_branch)[0]
-        valid_q_grid = q_grid_local[valid_q_indices]  # (nqs_valid, 3)
-        nqs_valid = len(valid_q_indices)
-        # A rank with no valid q points still participates in the broadcasts.
-        batch_size = 64
-        if self.rank == 0:
-            logger = time_logger(self.rank_size, 'Pomega_cal_epc')
-        for send_rank in range(self.rank_size):
-            eigen_recv, k_grid_recv, weights_k_recv = self.comm.bcast(
-                (enks_useful_local, k_grid_useful_local, weights_k_useful_local), root=send_rank)
-            for ik, k in enumerate(k_grid_recv):
-                eig_k = eigen_recv[..., ik]  # (nbands, ) or (2, nbands)
-                delta_nk_all = w0gauss((eig_k - self.efermi) * self.inv_smeark) * self.inv_smeark  # (nbands, ) or (2, nbands)
-                enk_match = np.abs(eig_k - self.efermi) < self.e_thr  # (nbands, ) or (2, nbands)
-                sum_delta_nk = np.sum(delta_nk_all * enk_match, axis=-1)  # float or (2,)
-                wk = weights_k_recv[ik]
-                # Process valid q points in batches
-                for batch_start in range(0, nqs_valid, batch_size):
-                    batch_end = min(batch_start + batch_size, nqs_valid)
-                    q_batch = valid_q_grid[batch_start:batch_end]  # (batch_len, 3)
-                    iq_batch = valid_q_indices[batch_start:batch_end]
-                    kpq_batch = k + q_batch  # (batch_len, 3)
-                    eig_kpq_batch = band_energies(self, kpq_batch, self.bands_indices)
-                    if self.spinor_mode == 'collinear':
-                        eig_kpq_up, eig_kpq_down = eig_kpq_batch
-                        # delta and match for both spins: (nbands, batch_len)
-                        delta_mkq_up = w0gauss((eig_kpq_up - self.efermi) * self.inv_smeark) * self.inv_smeark
-                        delta_mkq_down = w0gauss((eig_kpq_down - self.efermi) * self.inv_smeark) * self.inv_smeark
-                        match_up = np.abs(eig_kpq_up - self.efermi) < self.e_thr
-                        match_down = np.abs(eig_kpq_down - self.efermi) < self.e_thr
-                        # sum over bands: (batch_len,)
-                        sum_delta_mkq_up = np.sum(delta_mkq_up * match_up, axis=0)
-                        sum_delta_mkq_down = np.sum(delta_mkq_down * match_down, axis=0)
-                        # ispin=0 pairs with jspin=1, ispin=1 pairs with jspin=0
-                        factor_spin0 = sum_delta_nk[0] * sum_delta_mkq_up * wk  # (batch_len,)
-                        factor_spin1 = sum_delta_nk[1] * sum_delta_mkq_down * wk    # (batch_len,)
-                        for i, iq in enumerate(iq_batch):
-                            bm = branch_masks[iq]
-                            epc_strengths[0, iq, bm] += factor_spin0[i]
-                            epc_strengths[1, iq, bm] += factor_spin1[i]
-                    else:
-                        eig_kpq = eig_kpq_batch
-                        # delta and match for both spins: (nbands, batch_len)
-                        delta_mkq = w0gauss((eig_kpq - self.efermi) * self.inv_smeark) * self.inv_smeark
-                        emkq_match = np.abs(eig_kpq - self.efermi) < self.e_thr
-                        # sum over bands: (batch_len,)
-                        sum_delta_mkq = np.sum(delta_mkq * emkq_match, axis=0)
-                        # ispin=0 pairs with jspin=1, ispin=1 pairs with jspin=0
-                        factor_delta = sum_delta_nk * sum_delta_mkq * wk  # (batch_len,)
-                        for i, iq in enumerate(iq_batch):
-                            bm = branch_masks[iq]
-                            epc_strengths[iq, bm] += factor_delta[i]
+        local = k_grid_useful_local, enks_useful_local, weights_k_useful_local
+        if _phase_space_mesh(self, local, q_grid_local, branch_masks, epc_strengths) is None:
+            has_valid_branch = np.any(branch_masks, axis=1)  # (nqs_local,)
+            valid_q_indices = np.where(has_valid_branch)[0]
+            valid_q_grid = q_grid_local[valid_q_indices]  # (nqs_valid, 3)
+            nqs_valid = len(valid_q_indices)
+            # A rank with no valid q points still participates in the broadcasts.
+            batch_size = 64
             if self.rank == 0:
-                logger.step(send_rank + 1)
+                logger = time_logger(self.rank_size, 'Pomega_cal_epc')
+            for send_rank in range(self.rank_size):
+                eigen_recv, k_grid_recv, weights_k_recv = self.comm.bcast(
+                    (enks_useful_local, k_grid_useful_local, weights_k_useful_local), root=send_rank)
+                for ik, k in enumerate(k_grid_recv):
+                    eig_k = eigen_recv[..., ik]  # (nbands, ) or (2, nbands)
+                    delta_nk_all = w0gauss((eig_k - self.efermi) * self.inv_smeark) * self.inv_smeark  # (nbands, ) or (2, nbands)
+                    enk_match = np.abs(eig_k - self.efermi) < self.e_thr  # (nbands, ) or (2, nbands)
+                    sum_delta_nk = np.sum(delta_nk_all * enk_match, axis=-1)  # float or (2,)
+                    wk = weights_k_recv[ik]
+                    # Process valid q points in batches
+                    for batch_start in range(0, nqs_valid, batch_size):
+                        batch_end = min(batch_start + batch_size, nqs_valid)
+                        q_batch = valid_q_grid[batch_start:batch_end]  # (batch_len, 3)
+                        iq_batch = valid_q_indices[batch_start:batch_end]
+                        kpq_batch = k + q_batch  # (batch_len, 3)
+                        eig_kpq_batch = band_energies(self, kpq_batch, self.bands_indices)
+                        if self.spinor_mode == 'collinear':
+                            eig_kpq_up, eig_kpq_down = eig_kpq_batch
+                            # delta and match for both spins: (nbands, batch_len)
+                            delta_mkq_up = w0gauss((eig_kpq_up - self.efermi) * self.inv_smeark) * self.inv_smeark
+                            delta_mkq_down = w0gauss((eig_kpq_down - self.efermi) * self.inv_smeark) * self.inv_smeark
+                            match_up = np.abs(eig_kpq_up - self.efermi) < self.e_thr
+                            match_down = np.abs(eig_kpq_down - self.efermi) < self.e_thr
+                            # sum over bands: (batch_len,)
+                            sum_delta_mkq_up = np.sum(delta_mkq_up * match_up, axis=0)
+                            sum_delta_mkq_down = np.sum(delta_mkq_down * match_down, axis=0)
+                            # ispin=0 pairs with jspin=1, ispin=1 pairs with jspin=0
+                            factor_spin0 = sum_delta_nk[0] * sum_delta_mkq_up * wk  # (batch_len,)
+                            factor_spin1 = sum_delta_nk[1] * sum_delta_mkq_down * wk    # (batch_len,)
+                            for i, iq in enumerate(iq_batch):
+                                bm = branch_masks[iq]
+                                epc_strengths[0, iq, bm] += factor_spin0[i]
+                                epc_strengths[1, iq, bm] += factor_spin1[i]
+                        else:
+                            eig_kpq = eig_kpq_batch
+                            # delta and match for both spins: (nbands, batch_len)
+                            delta_mkq = w0gauss((eig_kpq - self.efermi) * self.inv_smeark) * self.inv_smeark
+                            emkq_match = np.abs(eig_kpq - self.efermi) < self.e_thr
+                            # sum over bands: (batch_len,)
+                            sum_delta_mkq = np.sum(delta_mkq * emkq_match, axis=0)
+                            # ispin=0 pairs with jspin=1, ispin=1 pairs with jspin=0
+                            factor_delta = sum_delta_nk * sum_delta_mkq * wk  # (batch_len,)
+                            for i, iq in enumerate(iq_batch):
+                                bm = branch_masks[iq]
+                                epc_strengths[iq, bm] += factor_delta[i]
+                if self.rank == 0:
+                    logger.step(send_rank + 1)
 
         # === Save epc_strengths for restart ===
         # Gather local epc_strengths and freq_grid from all ranks to rank 0
@@ -259,6 +291,10 @@ class _PomegaMixin:
             else:
                 epc_strengths_all = np.concatenate(epc_strengths_gathered, axis=0)  # (nqs, nbranches)
             freq_grid_all = np.concatenate(freq_grid_gathered, axis=0)  # (nqs, nbranches)
+            # The restart format has no q index field. Preserve its original order.
+            restore = np.argsort(q_order)
+            epc_strengths_all = epc_strengths_all[..., restore, :]
+            freq_grid_all = freq_grid_all[restore]
             np.savez(pomega_restart_path,
                      epc_strengths=epc_strengths_all,
                      freq_grid=freq_grid_all,

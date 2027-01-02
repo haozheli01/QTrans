@@ -11,6 +11,7 @@ calculator_default_parameters:Dict[str, Dict[str, Any]] = {
         'k_batch_mem': 256,
         'electron_solver': 'auto',
         'epc_cache_mem': 256,
+        'epc_mesh_reuse': True,
         'electron_cache_mem': 32,
         'q_split_mode': 'hash-cyclic',
         'soc_switch': False,
@@ -108,6 +109,7 @@ calculator_default_parameters:Dict[str, Dict[str, Any]] = {
         'omega_range': [0.0, 100.0], # meV
         'omega_step': 0.01,  # meV
         'epc_restart': False,
+        'pairing_mesh_reuse': True,
         'temperature_range': [1.0, 60.0, 1.0], # K [Tmin, Tmax, scan step]
         'matsubara_cutoff': 1000.0, # meV
         'coulomb_cutoff': 1000.0, # meV

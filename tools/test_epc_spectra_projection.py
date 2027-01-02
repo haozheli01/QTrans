@@ -219,6 +219,44 @@ class SpectraTest(unittest.TestCase):
         np.testing.assert_allclose(actual, ref, rtol=1e-12, atol=1e-12)
         np.testing.assert_allclose(actual[1], 4*actual[0], rtol=1e-12, atol=1e-12)
 
+    def test_mesh_self_energy_path(self):
+        # An inactive interior k, nonuniform q weights and a repeated endpoint
+        # check compact native rows and scatter back to the original k axis.
+        for z in (.125, .11):
+            c = Model()
+            c.SE_mode_resolved = True
+            c.magnetic_type, c.electron_solver = 'none', 'auto'
+            c.q_size = np.array([4, 1, 1])
+            c.graph_data = SimpleNamespace(pos=c.graph_data.pos, rec_latt=np.eye(3))
+            c._frac2car = lambda p: p
+            k = np.array([[-.125, 0., 0.], [.5, 0., 0.], [z, 0., 0.]])
+            if z == .125:
+                k = np.concatenate((k, k[:1]))
+            q = np.array([[.25, 0., 0.], [0., 0., 0.]])
+            eigen, waves = c._elec_cal_torch(k)
+            prepared = ((-.06, .06), k, eigen, waves, q, c.weight_q, c.freq, c.vec,
+                        np.zeros(2, dtype=bool))
+            def run(enabled):
+                c.epc_mesh_reuse = enabled
+                c._sparse_grad_cache = prepare_sparse_grad_cache(c.grad_mat)
+                with patch.object(spectrum, '_prepare_electron_epc_self_energy_q_parallel',
+                                  return_value=prepared), patch.object(spectrum, 'mode_metadata', return_value={}):
+                    result = spectrum._spectrum_function_electron_epc_sparse(c, k, q)
+                return result[2], result[3], c._electron_self_energy_modes
+
+            ref, ref_a, old = run(False)
+            total, spectral, new = run(True)
+            self.assertTrue(np.any(total))
+            self.assertFalse(new['initial_state_mask'][1].any())
+            self.assertEqual(c._epc_mesh_stats[0], (len(k)-1)*len(q))
+            self.assertEqual(c._epc_mesh_stats[1], 3 if z == .125 else 4)
+            np.testing.assert_allclose(total, ref, rtol=1.e-12, atol=1.e-12)
+            np.testing.assert_allclose(spectral, ref_a, rtol=1.e-12, atol=1.e-12)
+            for name in ('sigma_mode_eV', 'sigma_total_eV', 'initial_state_mask', 'kpoints_frac'):
+                np.testing.assert_allclose(new[name], old[name], rtol=1.e-12, atol=1.e-12)
+            np.testing.assert_allclose(new['sigma_mode_eV'].sum(axis=2), new['sigma_total_eV'],
+                                       rtol=1.e-12, atol=1.e-12)
+
     def test_self_energy_total_and_modes(self):
         c = Model()
         def calculate():

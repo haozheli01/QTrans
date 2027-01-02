@@ -7,6 +7,7 @@ This module is called only by the conductivity/mobility sparse guard in
 
 from qtrans.calculator.electrons import electron_states
 from qtrans.calculator.epc_projection import SparseProjector
+from qtrans.calculator.epc_mesh import StateSelection, mesh_enabled, run_mesh
 from qtrans.calculator.registry import CONDUCTIVITY_MODES
 from qtrans.core.constants import QTcts
 from qtrans.core.timing import section
@@ -101,13 +102,15 @@ def _candidate_indices(calculator, eig_k, eig_kpq, freq, initial_mask,
     active = initial_mask.any(axis=1) & final_mask.any(axis=1)
     if not np.any(active):
         return np.empty(0, dtype=int)
+    # One frequency row per pair in mesh order, or one common q per batch.
+    freq = np.atleast_2d(freq)[:, None, None, :]
     valid_freq = freq >= calculator.phonon_frequency_cutoff
     if not np.any(valid_freq):
         return np.empty(0, dtype=int)
     diff = np.abs(np.abs(eig_k[:, :, None] - eig_kpq[:, None, :])[:, :, :, None]
-                  - freq[None, None, None, :])
+                  - freq)
     matched = np.any((diff < calculator.e_thr + margin) &
-                     valid_freq[None, None, None, :], axis=(1, 2, 3))
+                     valid_freq, axis=(1, 2, 3))
     return np.flatnonzero(active & matched)
 
 
@@ -153,11 +156,9 @@ def scattering_rate_sparse_none_batched(calculator, k_grid, q_grid,
                                         is_rmp=False):
     """Calculate sparse mobility rates with bounded q/k tiles.
 
-    The q phase table is built at most ``_Q_PHASE_BLOCK_SIZE`` q points at a
-    time.  ``hash-cyclic`` ownership has already been resolved by stable hash
-    sorting and round-robin partitioning before entering this function.
-    Progress reports completed local q points on rank 0, after all k batches
-    for each q, matching the superconducting EPC spectrum calculation.
+    Local q ownership, weights and global indices are fixed before entry.
+    The shared sweep computes phases as needed. The original q loop keeps
+    its bounded phase table for unsupported meshes and long-range terms.
     """
     nbands = len(band_indice)
     nks = len(k_grid)
@@ -210,8 +211,120 @@ def scattering_rate_sparse_none_batched(calculator, k_grid, q_grid,
               if calculator.rank == 0 and nq else None)
     cache = prepare_sparse_grad_cache(calculator.grad_mat)
     projector = SparseProjector(calculator, calculator.grad_mat, cache=cache)
-    qblocks = (nq + _Q_PHASE_BLOCK_SIZE - 1) // _Q_PHASE_BLOCK_SIZE
-    try:
+
+    def accumulate(iq, ids, eig_kpq, wave_kpq, freq, phvec, phase_q, bose_q):
+        """Rebuild physical masks from solved energies on both execution paths."""
+        q = q_local[iq]
+        mask_kpq = _inside_window(eig_kpq, threshold, is_metal,
+                                  calculator.is_hole)
+        matches = np.ascontiguousarray(np.stack([
+            calculator._get_match_table(
+                eig_global[index], eig_kpq[row], freq)
+            for row, index in enumerate(ids)]))
+        exact = mask_kpq.any(axis=1) & matches.any(axis=(1, 2, 3))
+        if not np.any(exact):
+            return
+        selected = ids[exact]
+        eig_kpq = np.ascontiguousarray(eig_kpq[exact])
+        wave_kpq = np.ascontiguousarray(wave_kpq[exact])
+        mask_kpq = np.ascontiguousarray(mask_kpq[exact])
+        matches = np.ascontiguousarray(matches[exact])
+        eig_in = np.ascontiguousarray(eig_global[selected])
+        wave_in = np.ascontiguousarray(wave_global[selected])
+        mask_in = np.ascontiguousarray(initial_mask[selected])
+        phase_in = np.ascontiguousarray(phase_k_all[selected])
+        phase_out = np.ascontiguousarray(
+            phase_in * phase_q[None, :])
+        corr = np.zeros(
+            (len(selected), nbands, nbands, nbranches),
+            dtype=np.complex128)
+        if apply_correction[iq]:
+            if use_lr_batch:
+                corr = calculator._get_LR_correction_kq_batch(
+                    q, freq, phvec, matches, mask_in,
+                    k_global[selected], wave_in, wave_kpq)
+            else:
+                for row, index in enumerate(selected):
+                    corr[row] = calculator._get_LR_correction_kq(
+                        q, freq, phvec, matches[row], mask_in[row],
+                        k_global[index], wave_in[row], wave_kpq[row],
+                        return_tmp1=False)
+        corr = np.ascontiguousarray(corr, dtype=np.complex128)
+        rate_batch = np.zeros((len(selected), nbands), dtype=np.float64)
+        resolved_batch = (
+            np.zeros((len(selected), nbands, nbranches), dtype=np.float64)
+            if mode_resolved else None)
+        trans_batch = (
+            np.zeros((len(selected), nbands, nbands), dtype=np.float64)
+            if is_ibte else None)
+        # Use global k indices after both filters. Row numbers within
+        # this q-dependent batch do not identify the initial states.
+        projected = projector.args(
+            selected, phase_in, phase_out, wave_in, wave_kpq,
+            freq, phvec, initial=mask_in, final=mask_kpq, matches=matches)
+        scattering_rate_cal_EPC_helper_sparse_batch(
+            freq, mass, phvec, phase_in, phase_out, cache,
+            wave_in, wave_kpq, mask_in, mask_kpq, matches,
+            eig_in, eig_kpq,
+            bose_q,
+            np.ascontiguousarray(fermi_weight(
+                eig_kpq - calculator.efermi,
+                calculator.temperature)),
+            corr, rate_batch, resolved_batch, trans_batch,
+            np.ascontiguousarray(fermi_weight(
+                eig_in - calculator.efermi,
+                calculator.temperature)),
+            calculator.inv_smearq, float(weight_local[iq]),
+            int(is_rmp), int(is_ibte), *projected)
+        del projected
+        if is_ibte:
+            bz_indices = calculator._get_kpq_BZ_index(k_global[selected] + q)
+        for row, index in enumerate(selected):
+            ik = int(index)
+            rate_all[:, ik] += rate_batch[row]
+            if mode_resolved:
+                rate_resolved[:, ik, :] += resolved_batch[row]
+            if is_ibte:
+                fbz = int(bz_indices[row])
+                ibz = int(calculator.ir_indices[fbz])
+                for ib in np.flatnonzero(mask_in[row]):
+                    for jb in np.flatnonzero(mask_kpq[row]):
+                        channels.append((
+                            ik, int(q_indices[iq]), ibz, fbz,
+                            int(ib), int(jb),
+                            float(trans_batch[row, ib, jb])))
+
+    def accept(energy, margin):
+        return _inside_window(energy, threshold, is_metal, calculator.is_hole,
+                              margin).any(axis=1)
+
+    def filter_pairs(ids, iqs):
+        # The IBZ table is only a conservative pair-specific prefilter.
+        # It does not replace final energies in the scattering kernel.
+        keep = np.zeros(len(ids), dtype=bool)
+        for start in range(0, len(ids), batch_size):
+            sl = slice(start, start + batch_size)
+            i, j = ids[sl], iqs[sl]
+            bz = calculator._get_kpq_BZ_index(k_global[i] + q_local[j])
+            selected = _candidate_indices(
+                calculator, eig_global[i], table[grid2ir[bz]], freq_grid[j],
+                initial_mask[i], threshold, is_metal)
+            keep[start + selected] = True
+        return keep
+
+    def mesh_batch(iq, ids, energy, waves):
+        q = q_local[iq]
+        freq = np.ascontiguousarray(freq_grid[iq], dtype=float)
+        if not np.any(freq >= calculator.phonon_frequency_cutoff):
+            return
+        atomic = np.exp(QTcts.JTWOPI * (calculator.graph_data.pos @ q))
+        phvec = np.ascontiguousarray(atomic[None, :, None] * phon_vecs[iq])
+        phase_q = np.exp(QTcts.JTWOPI * (calculator.nbr_shift_of_cell_sc @ q))
+        bose_q = np.ascontiguousarray(bose_weight(freq, calculator.temperature))
+        accumulate(iq, ids, energy, waves, freq, phvec, phase_q, bose_q)
+
+    def legacy_sweep():
+        qblocks = (nq + _Q_PHASE_BLOCK_SIZE - 1) // _Q_PHASE_BLOCK_SIZE
         for qblock in range(qblocks):
             qstart = qblock * _Q_PHASE_BLOCK_SIZE
             qstop = min(qstart + _Q_PHASE_BLOCK_SIZE, nq)
@@ -243,13 +356,10 @@ def scattering_rate_sparse_none_batched(calculator, k_grid, q_grid,
                     ik_active = start + active
                     k_active = np.ascontiguousarray(k_global[ik_active])
                     eig_active = np.ascontiguousarray(eig_global[ik_active])
-                    wave_active = np.ascontiguousarray(wave_global[ik_active])
                     mask_active = np.ascontiguousarray(mask_k[active])
-                    phase_active = np.ascontiguousarray(phase_k_all[ik_active])
                     kpq = np.ascontiguousarray(k_active + q)
-                    bz_indices = calculator._get_kpq_BZ_index(kpq) if (
-                        table is not None or is_ibte) else None
                     if table is not None:
+                        bz_indices = calculator._get_kpq_BZ_index(kpq)
                         eig_prefilter = np.ascontiguousarray(
                             table[grid2ir[bz_indices]])
                         selected = _candidate_indices(
@@ -264,84 +374,21 @@ def scattering_rate_sparse_none_batched(calculator, k_grid, q_grid,
                     eig_raw, wave_raw = electron_states(calculator, kpq[selected], band_indice)
                     eig_kpq = np.ascontiguousarray(eig_raw.T)
                     wave_kpq = np.ascontiguousarray(wave_raw)
-                    mask_kpq = _inside_window(eig_kpq, threshold, is_metal,
-                                              calculator.is_hole)
-                    matches = np.ascontiguousarray(np.stack([
-                        calculator._get_match_table(
-                            eig_active[index], eig_kpq[row], freq)
-                        for row, index in enumerate(selected)]))
-                    exact = mask_kpq.any(axis=1) & matches.any(axis=(1, 2, 3))
-                    if not np.any(exact):
-                        continue
-                    selected = selected[exact]
-                    eig_kpq = np.ascontiguousarray(eig_kpq[exact])
-                    wave_kpq = np.ascontiguousarray(wave_kpq[exact])
-                    mask_kpq = np.ascontiguousarray(mask_kpq[exact])
-                    matches = np.ascontiguousarray(matches[exact])
-                    eig_in = np.ascontiguousarray(eig_active[selected])
-                    wave_in = np.ascontiguousarray(wave_active[selected])
-                    mask_in = np.ascontiguousarray(mask_active[selected])
-                    phase_in = np.ascontiguousarray(phase_active[selected])
-                    phase_out = np.ascontiguousarray(
-                        phase_in * q_phases[iq_block][None, :])
-                    corr = np.zeros(
-                        (len(selected), nbands, nbands, nbranches),
-                        dtype=np.complex128)
-                    if apply_correction[iq]:
-                        if use_lr_batch:
-                            corr = calculator._get_LR_correction_kq_batch(
-                                q, freq, phvec, matches, mask_in,
-                                k_active[selected], wave_in, wave_kpq)
-                        else:
-                            for row, index in enumerate(selected):
-                                corr[row] = calculator._get_LR_correction_kq(
-                                    q, freq, phvec, matches[row], mask_in[row],
-                                    k_active[index], wave_in[row], wave_kpq[row],
-                                    return_tmp1=False)
-                    corr = np.ascontiguousarray(corr, dtype=np.complex128)
-                    rate_batch = np.zeros((len(selected), nbands), dtype=np.float64)
-                    resolved_batch = (
-                        np.zeros((len(selected), nbands, nbranches), dtype=np.float64)
-                        if mode_resolved else None)
-                    trans_batch = (
-                        np.zeros((len(selected), nbands, nbands), dtype=np.float64)
-                        if is_ibte else None)
-                    # Use global k indices after both filters. Row numbers within
-                    # this q-dependent batch do not identify the initial states.
-                    projected = projector.args(
-                        ik_active[selected], phase_in, phase_out, wave_in, wave_kpq,
-                        freq, phvec, initial=mask_in, final=mask_kpq, matches=matches)
-                    scattering_rate_cal_EPC_helper_sparse_batch(
-                        freq, mass, phvec, phase_in, phase_out, cache,
-                        wave_in, wave_kpq, mask_in, mask_kpq, matches,
-                        eig_in, eig_kpq,
-                        bose_q,
-                        np.ascontiguousarray(fermi_weight(
-                            eig_kpq - calculator.efermi,
-                            calculator.temperature)),
-                        corr, rate_batch, resolved_batch, trans_batch,
-                        np.ascontiguousarray(fermi_weight(
-                            eig_in - calculator.efermi,
-                            calculator.temperature)),
-                        calculator.inv_smearq, float(weight_local[iq]),
-                        int(is_rmp), int(is_ibte), *projected)
-                    del projected
-                    for row, index in enumerate(selected):
-                        ik = int(ik_active[index])
-                        rate_all[:, ik] += rate_batch[row]
-                        if mode_resolved:
-                            rate_resolved[:, ik, :] += resolved_batch[row]
-                        if is_ibte:
-                            fbz = int(bz_indices[selected[row]])
-                            ibz = int(calculator.ir_indices[fbz])
-                            for ib in np.flatnonzero(mask_in[row]):
-                                for jb in np.flatnonzero(mask_kpq[row]):
-                                    channels.append((
-                                        ik, int(q_indices[iq]), ibz, fbz,
-                                        int(ib), int(jb),
-                                        float(trans_batch[row, ib, jb])))
+                    accumulate(iq, ik_active[selected], eig_kpq, wave_kpq,
+                               freq, phvec, q_phases[iq_block], bose_q)
                 if logger is not None:
                     logger.step(iq + 1)
+
+    try:
+        stats = None
+        if (mesh_enabled(calculator) and not is_rmp
+                and not calculator.apply_correction and not calculator.quadrupole_correction
+                and np.array_equal(band_indice, calculator.bands_indices)):
+            policy = StateSelection(accept, pair_filter=filter_pairs if table is not None else None)
+            stats = run_mesh(calculator, k_global, q_local, policy, mesh_batch,
+                             projector=projector, costs=initial_mask.sum(axis=1))
+        if stats is None:
+            legacy_sweep()
     finally:
         del projector, cache
 

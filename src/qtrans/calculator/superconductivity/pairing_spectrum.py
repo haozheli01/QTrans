@@ -17,12 +17,14 @@ from qtrans.extensions import NativeExtensionUnavailable
 from qtrans.extensions import eliashberg_spectrum_cal_EPC_helper_sparse_soc
 from qtrans.numerics.gaussian import w0gauss
 from qtrans.parallel.mpi import gather_to_rank_root
-from qtrans.parallel.mpi import get_q_rank_indices
 from qtrans.parallel.mpi import bcast_array_by_rank_chunks as _bcast_array_by_rank_chunks
 from qtrans.parallel.mpi import print_peak_memeory
 from qtrans.core.batch import get_k_batch_size
 import numpy as np
 import os
+
+from qtrans.calculator.epc_mesh import partition_q, run_mesh
+from .pairing_mesh import pairing_selection
 
 
 def _superconductivity_omega_grid(omega_range, omega_step):
@@ -53,7 +55,8 @@ def _sparse_epc_q_none_batched(calculator, q, freq, phon_vec_q,
                                k_grid_useful, enks_useful, wave_ks_useful,
                                weights_k_useful, phase_k_all,
                                kpq_energy_table=None, grid2ir_idx=None,
-                               batch_size=1024, grad_cache=None, projector=None):
+                               batch_size=1024, grad_cache=None, projector=None,
+                               prepared=None):
     """Process one non-spin q slice in bounded k batches.
 
     If ``grad_cache`` is a prepared ``SparseGradCache`` capsule, one native
@@ -61,7 +64,9 @@ def _sparse_epc_q_none_batched(calculator, q, freq, phon_vec_q,
     retained as a numerical fallback for an older native library (or for a
     path that needs a long-range correction).  If an IBZ energy table is
     supplied, it is used before calculating k+q wavefunctions; this is the
-    commensurate-grid fast path.
+    commensurate-grid fast path. For distributed meshes, ``prepared``
+    supplies global initial ids, aligned final energies and waves for the
+    already filtered rows. Both paths share phases, weights and the kernels.
     """
     # Keep the outer batch bounded for the full-spectrum compatibility path.
     nbranches = len(freq)
@@ -74,7 +79,12 @@ def _sparse_epc_q_none_batched(calculator, q, freq, phon_vec_q,
     for start in range(0, len(k_grid_useful), effective_batch):
         stop = min(start + effective_batch, len(k_grid_useful))
         k_block = k_grid_useful[start:stop]
-        if kpq_energy_table is not None and grid2ir_idx is not None:
+        if prepared is not None:
+            source_ids, final_e, final_w = prepared
+            solve_indices = np.arange(stop - start)
+            eig_kpq = final_e[start:stop]
+            wave_raw = final_w[start:stop]
+        elif kpq_energy_table is not None and grid2ir_idx is not None:
             bz = calculator._get_kpq_BZ_index(k_block + q)
             eig_block = np.ascontiguousarray(kpq_energy_table[grid2ir_idx[bz]])
             ematch_block = np.abs(eig_block - calculator.efermi) < calculator.e_thr
@@ -98,7 +108,7 @@ def _sparse_epc_q_none_batched(calculator, q, freq, phon_vec_q,
             solve_indices = candidates[valid]
             eig_kpq = eig_raw.T[valid]
             wave_raw = wave_raw[valid]
-        if kpq_energy_table is not None and grid2ir_idx is not None:
+        if prepared is None and kpq_energy_table is not None and grid2ir_idx is not None:
             kpqs = np.ascontiguousarray(k_block[solve_indices] + q)
             _, wave_raw = electron_states(calculator, kpqs, calculator.bands_indices)
         wave_kpq = np.ascontiguousarray(wave_raw)
@@ -125,7 +135,8 @@ def _sparse_epc_q_none_batched(calculator, q, freq, phon_vec_q,
                 # A given k can move within the filtered batch as q changes.
                 # Cache by index in the original useful-k table.
                 projected = () if projector is None else projector.args(
-                    start + solve_indices, phase_k_batch, phase_kpq_batch,
+                    (start + solve_indices if prepared is None else source_ids[start:stop]),
+                    phase_k_batch, phase_kpq_batch,
                     wave_k_batch, wave_kpq, freq, phvec_wap,
                     initial=enk_batch, final=ematch_batch)
                 eliashberg_spectrum_cal_EPC_helper_sparse_batch(
@@ -426,9 +437,9 @@ class _PairingSpectrumMixin:
         4. Accumulating |g|^2-weighted contributions into epc_strengths and convolving with
            Gaussian-broadened phonon delta functions to obtain alpha^2 F(omega).
 
-        The calculation is MPI-parallelized: k-points are distributed across ranks for the
-        initial electronic structure, then re-split by useful k-points; q-points are distributed
-        across ranks for the main loop. The final alpha^2 F is obtained by Allreduce over all ranks.
+        Initial k points and phonon q points are distributed across ranks. For supported
+        regular meshes, final states have independent MPI owners. Only screened candidates
+        are exchanged with the q ranks. The final spectrum is summed with Allreduce.
 
         Supports spinor_mode = 'none' (spin-unpolarized, weight_k doubled for spin degeneracy),
         'collinear' (two independent spin channels), and 'nc' (non-collinear / spin-orbit).
@@ -523,8 +534,10 @@ class _PairingSpectrumMixin:
         if self.rank == 0:
             log(f"Number of electrons included in the calculation: {num_electron_include}", rank=self.rank)
 
-        # generate the meshes for kpts and qpts
-        k_grid, self.weight_k = self._get_ir_reciprocal_mesh(self.k_size, auxiliary_info=False)
+        # Keep original fractional addresses. A Cartesian round trip can
+        # lose digits when the input graph stores a single-precision lattice.
+        k_frac, self.weight_k = self._get_ir_reciprocal_mesh(self.k_size, return_frac=True)
+        k_grid = self._frac2car(k_frac)
         q_grid = self._get_monkhorst_pack(self.q_size, return_frac=True)
 
         # initial the omega
@@ -536,20 +549,9 @@ class _PairingSpectrumMixin:
 
         self.weight_q = 1.0 / nqs
 
-        # ``_transport_prepare(..., reduced_type='k')`` historically performs
-        # a contiguous q split.  Reorder the global q list before entering it
-        # so the existing splitter produces deterministic hash-cyclic chunks.
-        # This branch is deliberately restricted to the optimized scalar-spin
-        # sparse path; all other modes retain the historical ordering.
-        q_global_order = np.arange(nqs, dtype=int)
-        if (self.spinor_mode == 'none' and not self.soc_switch and
-                getattr(self, 'q_split_mode', 'contiguous') == 'hash-cyclic' and
-                self.comm is not None):
-            q_chunks = [get_q_rank_indices(
-                q_grid, irank, self.rank_size, split_mode='hash-cyclic',
-                q_size=self.q_size) for irank in range(self.rank_size)]
-            q_global_order = np.concatenate(q_chunks)
-            q_grid = q_grid[q_global_order]
+        q_grid, q_global_order = partition_q(
+            self, q_grid, self.spinor_mode == 'none' and not self.soc_switch
+            and self.comm is not None)
 
         k_grid_all, enks_local, wave_ks_local, q_grid_local, weights_q_local, freq_grid, phon_vecs= \
             self._transport_prepare(k_grid, q_grid, self.bands_indices, None)
@@ -577,6 +579,10 @@ class _PairingSpectrumMixin:
                 # Avoid mpi4py pickle for the large initial wave table.  The
                 # helper uses bounded typed broadcasts and preserves the
                 # contiguous rank order used by k_grid_all.
+                # Empty initial partitions otherwise use NumPy's default
+                # float dtype, incompatible with typed complex broadcasts.
+                if not nks_local:
+                    wave_ks_local = wave_ks_local.astype(np.complex128)
                 wave_ks = _bcast_array_by_rank_chunks(wave_ks_local, self.comm)
                 wave_ks_all = None
             else:
@@ -622,10 +628,6 @@ class _PairingSpectrumMixin:
         # === Pre-compute phase_k for all valid k-points (only depends on k, not q) ===
         # nbr_shift_of_cell_sc: (ncells, 3), k_grid_valid: (nks_useful_local, 3)
         phase_k_all = np.exp(QTcts.JTWOPI * (self.nbr_shift_of_cell_sc @ k_grid_useful.T))  # (ncells, nks_useful_local)
-        atomic_mass = np.ascontiguousarray(self.atomic_mass)
-
-        if self.rank == 0:
-            logger = time_logger(nqs_local, 'eliashberg_spectrum_cal_epc_sparse')
 
         # Build FBZ->IBZ mapping once for the commensurate energy-table path.
         # The table stores only selected-band energies; wavefunctions remain on demand.
@@ -660,16 +662,34 @@ class _PairingSpectrumMixin:
                      if grad_cache is not None else None)
         try:
             with section("EPC", "pairing_strengths"):
-                # Calculate one q at a time, but bound k+q electronic temporaries.
-                for iq, q in enumerate(q_grid_local):
-                    epc_strengths[iq] = _sparse_epc_q_none_batched(
-                        self, q, freq_grid[iq], phon_vecs[iq].reshape(-1, self.natoms, 3),
-                        k_grid_useful, enks_useful, wave_ks_useful,
-                        weights_k_useful, phase_k_all,
-                        kpq_energy_table=kpq_energy_table, grid2ir_idx=grid2ir_idx,
-                        batch_size=1024, grad_cache=grad_cache, projector=projector)
+                def accumulate(iq, ids, energies, waves):
+                    epc_strengths[iq] += _sparse_epc_q_none_batched(
+                        self, q_grid_local[iq], freq_grid[iq],
+                        phon_vecs[iq].reshape(-1, self.natoms, 3),
+                        k_grid_useful[ids], enks_useful[:, ids], wave_ks_useful[ids],
+                        weights_k_useful[ids], phase_k_all[:, ids],
+                        grad_cache=grad_cache, projector=projector,
+                        prepared=(ids, energies, waves))
+
+                stats = run_mesh(
+                    self, k_frac[kpt_indices_useful], q_grid[q_local_positions],
+                    pairing_selection(self, kpq_energy_table, grid2ir_idx), accumulate,
+                    projector=projector, costs=enk_match_tables.sum(axis=0),
+                    fractional=True, enabled=(getattr(self, 'pairing_mesh_reuse', False)
+                                               and projector is not None))
+                self._pairing_mesh_stats = stats
+                if stats is None:
                     if self.rank == 0:
-                        logger.step(iq + 1)
+                        logger = time_logger(nqs_local, 'eliashberg_spectrum_cal_epc_sparse')
+                    for iq, q in enumerate(q_grid_local):
+                        epc_strengths[iq] = _sparse_epc_q_none_batched(
+                            self, q, freq_grid[iq], phon_vecs[iq].reshape(-1, self.natoms, 3),
+                            k_grid_useful, enks_useful, wave_ks_useful,
+                            weights_k_useful, phase_k_all,
+                            kpq_energy_table=kpq_energy_table, grid2ir_idx=grid2ir_idx,
+                            batch_size=1024, grad_cache=grad_cache, projector=projector)
+                        if self.rank == 0:
+                            logger.step(iq + 1)
         finally:
             # SparseGradCache owns references to every CSR ndarray; dropping
             # the capsule invokes its destructor and releases native metadata.

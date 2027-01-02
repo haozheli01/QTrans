@@ -9,6 +9,7 @@ from qtrans.core.constants import QTcts
 from qtrans.core.logging import time_logger
 from qtrans.core.logging import log
 from qtrans.calculator.epc_projection import DenseProjector, SparseProjector
+from qtrans.calculator.epc_mesh import StateSelection, mesh_enabled, run_mesh
 from qtrans.calculator.spectra.self_energy_modes import (
     check_mode_output, make_mode_payload, mode_collective_stage, mode_metadata,
 )
@@ -205,9 +206,8 @@ def _prepare_electron_epc_self_energy_q_parallel(QTc_obj, k_grid:np.ndarray, q_g
         nbands = len(QTc_obj.bands_indices)
         efocus_threshold = [-QTc_obj.over_band_edge, QTc_obj.over_band_edge]
 
-        # Hash-cyclic is an opt-in optimization for the non-SOC/non-collinear
-        # self-energy path.  Keep the historical contiguous split for all other
-        # paths and for the default configuration.
+        # Keep q and its weight on the same rank. Electronic owners are
+        # assigned separately when several path points share final states.
         split_mode = getattr(QTc_obj, 'q_split_mode', 'contiguous')
         use_hash_cyclic = (split_mode == 'hash-cyclic' and
                            QTc_obj.spinor_mode == 'none')
@@ -396,7 +396,7 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
                               not QTc_obj.read_sparse_grad_mat or
                               QTc_obj.apply_correction or QTc_obj.quadrupole_correction):
             raise ValueError('Branch self-energy requires nonmagnetic sparse EPC without SOC/LRC.')
-        kpoints_frac = np.array(k_grid, dtype=float, copy=True) if mode_resolved else None
+        kpoints_frac = np.array(k_grid, dtype=float, copy=True)
     efocus_threshold, k_grid, eigen, eigen_vecs, q_grid_local, weights_q_local, freq_grid, phon_vecs, apply_correction_for_qs = \
         _prepare_electron_epc_self_energy_q_parallel(QTc_obj, k_grid, q_grid, is_metal=is_metal)
     with mode_collective_stage(QTc_obj, "self-energy allocation"):
@@ -439,109 +439,167 @@ def _spectrum_function_electron_epc_sparse_impl(QTc_obj, k_grid:np.ndarray, q_gr
             log(f'Branch self-energy array per rank: {sigma_mode_local.nbytes / 1024**2:.3f} MiB '
                 '(excluding output and MPI temporaries).\n', rank=QTc_obj.rank)
 
-    with mode_collective_stage(QTc_obj, "local q integration"), section("SelfEnergy", "integrate_kq"):
-        for iq, q in enumerate(q_grid_local):
-            freq, eigen_vec_phon, apply_correction_for_this_q = freq_grid[iq], phon_vecs[iq], apply_correction_for_qs[iq]
-            bose_qvs = bose_weight(freq, QTc_obj.temperature)
-            atomic_phase = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
-            phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
-            kpqs = np.ascontiguousarray(k_grid + q)
-            selected = active_k[_spectrum_candidates(QTc_obj, kpqs[active_k], probe, freq)]
-            if not len(selected):
-                if QTc_obj.rank == 0:
-                    logger.step(iq+1)
-                continue
-            eig_kpqs_raw, wave_kpqs_raw = band_states(QTc_obj, kpqs[selected], QTc_obj.bands_indices)
-            if len(selected) < nks:
-                # The C kernel writes by original k index (also for mode output).
-                # Restore those axes and explicitly mask all omitted rows below.
-                energies = np.zeros((nbands, nks))
-                waves = np.zeros((nks, *wave_kpqs_raw.shape[1:]), complex)
-                energies[:, selected], waves[selected] = eig_kpqs_raw, wave_kpqs_raw
-                eig_kpqs_raw, wave_kpqs_raw = energies, waves
-                del energies, waves
-            # The batch C API uses [ik, band, ...] layout.  Keep this conversion
-            # explicit for both the scalar fallback and the batch helper.
-            eig_kpqs = np.ascontiguousarray(eig_kpqs_raw.T)
-            eig_kpqs_shifted = np.ascontiguousarray(eig_kpqs - QTc_obj.efermi)
-            wave_kpqs = np.ascontiguousarray(wave_kpqs_raw)
-            match_table_all = _get_batch_epc_match_table(
-                omega_list, eig_kpqs_shifted, freq,
-                QTc_obj.phonon_frequency_cutoff, QTc_obj.e_thr)
-            if len(selected) < nks:
-                omitted = np.ones(nks, bool)
-                omitted[selected] = False
-                match_table_all[omitted] = False
-            fermi_kpqs = np.ascontiguousarray(
-                fermi_weight(eig_kpqs_shifted, QTc_obj.temperature))
-            phase_q = np.exp(QTcts.JTWOPI * (QTc_obj.nbr_shift_of_cell_sc @ q))
-            phase_kpq_all = np.ascontiguousarray((phase_k_all * phase_q[:, None]).T)
-            phvec_wap = np.ascontiguousarray(phvec_wap)
+    def add_batch(iq, ids, freq, phvec_wap, phase_kpq_all, wave_kpqs,
+                  match_table_all, eig_kpqs_shifted, bose_qvs, fermi_kpqs):
+        # The native kernel writes compact rows in place. Use views for
+        # consecutive path segments and scatter other rows to the original
+        # k indices, including repeated path endpoints and branch output.
+        contiguous = len(ids) == int(ids[-1] - ids[0]) + 1
+        rows = slice(ids[0], ids[-1]+1) if contiguous else ids
+        phases = np.ascontiguousarray(phase_k_all.T[rows])
+        initial_waves = np.ascontiguousarray(eigen_vecs[rows])
+        inside = enk_inside_all[rows]
+        total = self_energies_local[rows]
+        modes = sigma_mode_local[rows] if mode_resolved else None
+        projected = projector.args(
+            ids, phases, phase_kpq_all, initial_waves, wave_kpqs,
+            freq, phvec_wap, initial=inside, matches=match_table_all)
+        # Slot 18 is reserved for branch output, including when omitted.
+        # Keep the original 17-argument ABI on the unprojected path.
+        optional = (modes,) if mode_resolved else ()
+        if projected:
+            optional = (modes if mode_resolved else None, *projected)
+        stats = electron_self_energy_cal_EPC_helper_sparse_batch(
+            np.ascontiguousarray(freq), atomic_mass, phvec_wap,
+            phases, phase_kpq_all,
+            QTc_obj._sparse_grad_cache, initial_waves,
+            wave_kpqs, inside, match_table_all, eig_kpqs_shifted,
+            np.ascontiguousarray(bose_qvs), fermi_kpqs,
+            total, np.ascontiguousarray(omega_list),
+            weights_q_local[iq], QTc_obj.smeark,
+            *optional)
+        del optional, projected
+        if mode_resolved:
+            kernel_statistics['calls'] += 1
+            kernel_statistics['kernel_seconds'] += stats['kernel_seconds']
+            kernel_statistics['threads'].add(stats['threads'])
+            kernel_statistics['scratch_bytes_max'] = max(
+                kernel_statistics['scratch_bytes_max'], stats['scratch_total'])
+        if not contiguous:
+            self_energies_local[ids] = total
+            if mode_resolved:
+                sigma_mode_local[ids] = modes
 
-            # Spinors and long-range terms use one complex amplitude per
-            # band pair and mode. The native batch CSR reader is real-only.
-            if QTc_obj.spinor_mode == 'nc' or apply_correction_for_this_q:
-                for ik, k in enumerate(k_grid):
-                    enk_inside_table = enk_inside_all[ik]
-                    match_table_k = match_table_all[ik]
-                    if not enk_inside_table.any() or not match_table_k.any():
+    def accumulate(iq, ids, energy, waves):
+        selected = active_k[ids]
+        freq = freq_grid[iq]
+        shifted = np.ascontiguousarray(energy - QTc_obj.efermi)
+        matches = _get_batch_epc_match_table(
+            omega_list, shifted, freq, QTc_obj.phonon_frequency_cutoff, QTc_obj.e_thr)
+        if not matches.any():
+            return
+        q = q_grid_local[iq]
+        atomic = np.exp(QTcts.JTWOPI * np.sum(QTc_obj.graph_data.pos * q[None, :], axis=-1))
+        phvec = np.ascontiguousarray(atomic[None, :, None] * phon_vecs[iq])
+        phase_q = np.exp(QTcts.JTWOPI * (QTc_obj.nbr_shift_of_cell_sc @ q))
+        phase_out = np.ascontiguousarray(phase_k_all.T[selected] * phase_q)
+        add_batch(iq, selected, freq, phvec, phase_out, np.ascontiguousarray(waves),
+                  matches, shifted, bose_weight(freq, QTc_obj.temperature),
+                  np.ascontiguousarray(fermi_weight(shifted, QTc_obj.temperature)))
+
+    with section("SelfEnergy", "integrate_kq"):
+        mesh_stats = None
+        if (mesh_enabled(QTc_obj) and not QTc_obj.apply_correction
+                and not QTc_obj.quadrupole_correction
+                and getattr(QTc_obj, '_sparse_grad_cache', None) is not None):
+            # Owners need a bound safe for every q rank. The exact, branch-
+            # dependent absorption/emission mask is rebuilt by accumulate.
+            radius = float(np.max(abs(freq_grid), initial=0.))
+            if QTc_obj.comm is not None:
+                radius = QTc_obj.comm.allreduce(radius, op=MPI.MAX)
+            radius += QTc_obj.e_thr
+            lo, hi = omega_list.min() - radius, omega_list.max() + radius
+
+            def accept(energy, margin):
+                e = energy - QTc_obj.efermi
+                return ((e >= lo - margin) & (e <= hi + margin)).any(axis=1)
+
+            mesh_stats = run_mesh(
+                QTc_obj, k_grid[active_k], q_grid_local, StateSelection(accept),
+                accumulate, projector=projector, costs=enk_inside_all[active_k].sum(axis=1),
+                path_frac=kpoints_frac[active_k])
+        if mesh_stats is None:
+            with mode_collective_stage(QTc_obj, "local q integration"):
+                for iq, q in enumerate(q_grid_local):
+                    freq, eigen_vec_phon, apply_correction_for_this_q = freq_grid[iq], phon_vecs[iq], apply_correction_for_qs[iq]
+                    bose_qvs = bose_weight(freq, QTc_obj.temperature)
+                    atomic_phase = np.exp(QTcts.JTWOPI*np.sum(QTc_obj.graph_data.pos*q[None,:], axis=-1)) # shape (natoms, )
+                    phvec_wap = atomic_phase[None,:,None] * eigen_vec_phon # shape (nbranches, natoms, 3)
+                    kpqs = np.ascontiguousarray(k_grid + q)
+                    selected = active_k[_spectrum_candidates(QTc_obj, kpqs[active_k], probe, freq)]
+                    if not len(selected):
+                        if QTc_obj.rank == 0:
+                            logger.step(iq+1)
                         continue
-                    eig_k = eigen[:, ik]
-                    wave_k = eigen_vecs[ik]
-                    eig_kpq = eig_kpqs_shifted[ik]
-                    wave_kpq = wave_kpqs[ik]
-                    match_table = np.repeat(match_table_k[None, :, :], nbands, axis=0)
-                    epc_corr = np.zeros((nbands, nbands, nbranches), dtype=complex)
-                    if apply_correction_for_this_q:
-                        epc_corr = QTc_obj._get_LR_correction_kq(
-                            q, freq, phvec_wap, match_table, enk_inside_table,
-                            k, wave_k, wave_kpq, return_tmp1=False)
-                    self_energy_single = np.zeros(
-                        (nbands, nbranches, nomegas), dtype=complex, order='C')
-                    projected = projector.single_args(
-                        ik, phase_k_all[:, ik], phase_kpq_all[ik], wave_k, wave_kpq,
-                        freq, phvec_wap, initial=enk_inside_table, matches=match_table)
-                    electron_self_energy_cal_EPC_helper_sparse(
-                        np.ascontiguousarray(freq), atomic_mass, phvec_wap,
-                        np.ascontiguousarray(phase_k_all[:, ik]),
-                        np.ascontiguousarray(phase_kpq_all[ik]), QTc_obj.grad_mat,
-                        np.ascontiguousarray(wave_k), np.ascontiguousarray(wave_kpq),
-                        np.ascontiguousarray(enk_inside_table),
-                        np.ascontiguousarray(match_table), np.ascontiguousarray(eig_kpq),
-                        np.ascontiguousarray(bose_qvs), np.ascontiguousarray(fermi_kpqs[ik]),
-                        np.ascontiguousarray(epc_corr), self_energy_single,
-                        np.ascontiguousarray(omega_list), weights_q_local[iq], QTc_obj.smeark,
-                        *projected)
-                    del projected
-                    self_energies_local[ik] += np.sum(self_energy_single, axis=1)
-            elif (getattr(QTc_obj, '_sparse_grad_cache', None) is not None and
-                  enk_inside_all.any() and match_table_all.any()):
-                projected = projector.args(
-                    initial_ids, phase_k_all.T, phase_kpq_all, eigen_vecs, wave_kpqs,
-                    freq, phvec_wap, initial=enk_inside_all, matches=match_table_all)
-                # Slot 18 is reserved for branch output, including when omitted.
-                # Keep the original 17-argument ABI on the unprojected path.
-                optional = (sigma_mode_local,) if mode_resolved else ()
-                if projected:
-                    optional = (sigma_mode_local if mode_resolved else None, *projected)
-                stats = electron_self_energy_cal_EPC_helper_sparse_batch(
-                    np.ascontiguousarray(freq), atomic_mass, phvec_wap,
-                    np.ascontiguousarray(phase_k_all.T), phase_kpq_all,
-                    QTc_obj._sparse_grad_cache, np.ascontiguousarray(eigen_vecs),
-                    wave_kpqs, enk_inside_all, match_table_all, eig_kpqs_shifted,
-                    np.ascontiguousarray(bose_qvs), fermi_kpqs,
-                    self_energies_local, np.ascontiguousarray(omega_list),
-                    weights_q_local[iq], QTc_obj.smeark,
-                    *optional)
-                del optional, projected
-                if mode_resolved:
-                    kernel_statistics['calls'] += 1
-                    kernel_statistics['kernel_seconds'] += stats['kernel_seconds']
-                    kernel_statistics['threads'].add(stats['threads'])
-                    kernel_statistics['scratch_bytes_max'] = max(
-                        kernel_statistics['scratch_bytes_max'], stats['scratch_total'])
-            if QTc_obj.rank == 0:
-                logger.step(iq+1)
+                    eig_kpqs_raw, wave_kpqs_raw = band_states(QTc_obj, kpqs[selected], QTc_obj.bands_indices)
+                    if len(selected) < nks:
+                        # The C kernel writes by original k index (also for mode output).
+                        # Restore those axes and explicitly mask all omitted rows below.
+                        energies = np.zeros((nbands, nks))
+                        waves = np.zeros((nks, *wave_kpqs_raw.shape[1:]), complex)
+                        energies[:, selected], waves[selected] = eig_kpqs_raw, wave_kpqs_raw
+                        eig_kpqs_raw, wave_kpqs_raw = energies, waves
+                        del energies, waves
+                    # The batch C API uses [ik, band, ...] layout.  Keep this conversion
+                    # explicit for both the scalar fallback and the batch helper.
+                    eig_kpqs = np.ascontiguousarray(eig_kpqs_raw.T)
+                    eig_kpqs_shifted = np.ascontiguousarray(eig_kpqs - QTc_obj.efermi)
+                    wave_kpqs = np.ascontiguousarray(wave_kpqs_raw)
+                    match_table_all = _get_batch_epc_match_table(
+                        omega_list, eig_kpqs_shifted, freq,
+                        QTc_obj.phonon_frequency_cutoff, QTc_obj.e_thr)
+                    if len(selected) < nks:
+                        omitted = np.ones(nks, bool)
+                        omitted[selected] = False
+                        match_table_all[omitted] = False
+                    fermi_kpqs = np.ascontiguousarray(
+                        fermi_weight(eig_kpqs_shifted, QTc_obj.temperature))
+                    phase_q = np.exp(QTcts.JTWOPI * (QTc_obj.nbr_shift_of_cell_sc @ q))
+                    phase_kpq_all = np.ascontiguousarray((phase_k_all * phase_q[:, None]).T)
+                    phvec_wap = np.ascontiguousarray(phvec_wap)
+
+                    # Spinors and long-range terms use one complex amplitude per
+                    # band pair and mode. The native batch CSR reader is real-only.
+                    if QTc_obj.spinor_mode == 'nc' or apply_correction_for_this_q:
+                        for ik, k in enumerate(k_grid):
+                            enk_inside_table = enk_inside_all[ik]
+                            match_table_k = match_table_all[ik]
+                            if not enk_inside_table.any() or not match_table_k.any():
+                                continue
+                            eig_k = eigen[:, ik]
+                            wave_k = eigen_vecs[ik]
+                            eig_kpq = eig_kpqs_shifted[ik]
+                            wave_kpq = wave_kpqs[ik]
+                            match_table = np.repeat(match_table_k[None, :, :], nbands, axis=0)
+                            epc_corr = np.zeros((nbands, nbands, nbranches), dtype=complex)
+                            if apply_correction_for_this_q:
+                                epc_corr = QTc_obj._get_LR_correction_kq(
+                                    q, freq, phvec_wap, match_table, enk_inside_table,
+                                    k, wave_k, wave_kpq, return_tmp1=False)
+                            self_energy_single = np.zeros(
+                                (nbands, nbranches, nomegas), dtype=complex, order='C')
+                            projected = projector.single_args(
+                                ik, phase_k_all[:, ik], phase_kpq_all[ik], wave_k, wave_kpq,
+                                freq, phvec_wap, initial=enk_inside_table, matches=match_table)
+                            electron_self_energy_cal_EPC_helper_sparse(
+                                np.ascontiguousarray(freq), atomic_mass, phvec_wap,
+                                np.ascontiguousarray(phase_k_all[:, ik]),
+                                np.ascontiguousarray(phase_kpq_all[ik]), QTc_obj.grad_mat,
+                                np.ascontiguousarray(wave_k), np.ascontiguousarray(wave_kpq),
+                                np.ascontiguousarray(enk_inside_table),
+                                np.ascontiguousarray(match_table), np.ascontiguousarray(eig_kpq),
+                                np.ascontiguousarray(bose_qvs), np.ascontiguousarray(fermi_kpqs[ik]),
+                                np.ascontiguousarray(epc_corr), self_energy_single,
+                                np.ascontiguousarray(omega_list), weights_q_local[iq], QTc_obj.smeark,
+                                *projected)
+                            del projected
+                            self_energies_local[ik] += np.sum(self_energy_single, axis=1)
+                    elif (getattr(QTc_obj, '_sparse_grad_cache', None) is not None and
+                          enk_inside_all.any() and match_table_all.any()):
+                        add_batch(iq, initial_ids, freq, phvec_wap, phase_kpq_all, wave_kpqs,
+                                  match_table_all, eig_kpqs_shifted, bose_qvs, fermi_kpqs)
+                    if QTc_obj.rank == 0:
+                        logger.step(iq+1)
 
     if mode_resolved:
         with section("MPI", "reduce_self_energy"):

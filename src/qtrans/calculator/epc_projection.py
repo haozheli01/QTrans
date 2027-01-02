@@ -66,6 +66,11 @@ class SparseProjector:
             projector.spin_states = [p.states for p in pair]
         return pair
 
+    def state_capacity(self, cells, orbitals, displacements):
+        """Persistent complex128 projections, reserving half for scratch."""
+        state_bytes = 16 * cells * orbitals * displacements
+        return self.budget // (2 * state_bytes) if state_bytes else 0
+
     def single_args(self, ik, phase_k, phase_kpq, wave_k, wave_kpq, freq, phvec_wap, **masks):
         """One k,q pair for kernels whose unprojected CSR reader is real-only."""
         projected = self.args(ik, phase_k, phase_kpq, wave_k, wave_kpq, freq, phvec_wap, **masks)
@@ -97,7 +102,7 @@ class SparseProjector:
         output_bytes = 16 * nk * nb * nm * ns
         # Reserve half for persistent states. Leave space for one miss, its
         # phased input, the mode matrix and the temporary orbital projection.
-        capacity = self.budget // (2 * state_bytes)
+        capacity = self.state_capacity(nc, no, ns)
         scratch = 16 * (nc * no + no * ns + 2 * ns * ns + nm * (no + 2 * ns))
         if not capacity or output_bytes + state_bytes + scratch > self.budget // 2:
             self.stats.budget_fallbacks += 1

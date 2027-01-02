@@ -117,6 +117,30 @@ class TransportProjectionTest(unittest.TestCase):
                         else:
                             np.testing.assert_array_equal(actual[name], expected[name])
 
+    def test_shared_mesh_ibte(self):
+        model = TransportModel('none')
+        model.graph_data = SimpleNamespace(pos=model.graph_data.pos, rec_latt=np.eye(3))
+        model._frac2car = lambda p: p
+        model.q_size = model.k_size = np.array([4, 1, 1])
+        model.bands_indices = np.arange(2)
+        model.magnetic_type, model.electron_solver = 'none', 'auto'
+        model.apply_correction = model.quadrupole_correction = False
+        q = np.array([[0., 0., 0.], [.25, 0., 0.], [.5, 0., 0.]])
+        args = model.k, q, model.bands_indices, 0.
+        prepared = model._transport_prepare(*args, False)[:-1] + (np.zeros(3, bool),)
+        with patch.object(model, '_transport_prepare', return_value=prepared), patch.object(np, 'save') as save:
+            model.epc_mesh_reuse = False
+            reference = model.scattering_rate_cal_epc_sparse(*args, mob_level='ibte')
+            ref_modes = save.call_args.args[1]
+            model.epc_mesh_reuse = True
+            actual = model.scattering_rate_cal_epc_sparse(*args, mob_level='ibte')
+            self.assertLess(model._epc_mesh_stats[1], model._epc_mesh_stats[0])
+            self.assertTrue(len(reference[-1]))
+            np.testing.assert_allclose(save.call_args.args[1], ref_modes, rtol=1.e-12, atol=1.e-12)
+            np.testing.assert_allclose(actual[0], reference[0], rtol=1.e-12, atol=1.e-12)
+            for key in reference[-1].dtype.names:
+                np.testing.assert_allclose(actual[-1][key], reference[-1][key], rtol=1.e-12, atol=1.e-12)
+
     def test_complex_soc_scattering(self):
         model = TransportModel('none')
         model.spinor_mode, model.soc_switch = 'nc', True
