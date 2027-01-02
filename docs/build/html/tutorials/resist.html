@@ -65,6 +65,8 @@
 <li class="toctree-l2"><a class="reference internal" href="conduct.html">Conductivity Calculation</a></li>
 <li class="toctree-l2 current"><a class="current reference internal" href="#">Resistivity Calculation</a><ul>
 <li class="toctree-l3"><a class="reference internal" href="#bulk-fcc-al">Bulk fcc Al</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#reading-the-result">Reading the result</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#transport-spectra">Transport spectra</a></li>
 </ul>
 </li>
 <li class="toctree-l2"><a class="reference internal" href="breakdown.html">Intrinsic Dielectric Breakdown</a></li>
@@ -102,117 +104,25 @@
              
   <section id="resistivity-calculation">
 <h1>Resistivity Calculation<a class="headerlink" href="#resistivity-calculation" title="Link to this heading"></a></h1>
-<p>In this tutorial, we will show how to compute the phonon-limited electrical resistivity
-within the momentum relaxation time approximation (MRTA)
-by using the <code class="docutils literal notranslate"><span class="pre">cal_mode:</span> <span class="pre">'resistivity'</span></code> of <strong>QTrans</strong>.
-The relevant theories are briefly introduced in the <a class="reference internal" href="../theory/resistivity.html#theory-resistivity"><span class="std std-ref">Resistivity</span></a> section.</p>
-<div class="admonition important">
-<p class="admonition-title">Important</p>
-<p>Use the sparse example for new calculations. Dense implementations and
-features with sparse counterparts are generally no longer maintained and
-are not recommended for use. The dense example and results below are
-retained as a historical comparison. Dense data require an explicit
-<code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">False</span></code> and a dense <code class="docutils literal notranslate"><span class="pre">epc.grad_mat_path</span></code>;
-the defaults are now <code class="docutils literal notranslate"><span class="pre">True</span></code> and <code class="docutils literal notranslate"><span class="pre">./grad_mat_sparse.npy</span></code>.</p>
-</div>
-<div class="admonition warning">
-<p class="admonition-title">Warning</p>
-<p>The following tutorials are designed for instructional purposes.
-To save computation time, the parameter settings are simplified and the results are not fully converged.</p>
-</div>
+<p>Use <code class="docutils literal notranslate"><span class="pre">cal_mode:</span> <span class="pre">resistivity</span></code> for a metal. <strong>QTrans</strong> computes the
+<a class="reference internal" href="../theory/conductivity.html#theory-conductivity"><span class="std std-ref">conductivity tensor</span></a> at the requested
+temperature and obtains the <a class="reference internal" href="../theory/resistivity.html#theory-resistivity"><span class="std std-ref">resistivity</span></a> by
+matrix inversion. To reuse an input from the
+<a class="reference internal" href="conduct.html#tutorial-conductivity"><span class="std std-ref">conductivity tutorial</span></a>, change
+<code class="docutils literal notranslate"><span class="pre">basic.cal_mode</span></code> and choose a fresh output directory.</p>
 <section id="bulk-fcc-al">
 <h2>Bulk fcc Al<a class="headerlink" href="#bulk-fcc-al" title="Link to this heading"></a></h2>
-<p>In this tutorial, we use isotropic metal aluminum to introduce the calculation of electrical resistivity.
-The bulk fcc aluminum tutorial is located in <code class="docutils literal notranslate"><span class="pre">tutorials/Al/openmx/resistivity/</span></code>.
-All necessary data files are available in <code class="docutils literal notranslate"><span class="pre">tutorials/Al/openmx/data/</span></code>.
-Reference outputs are provided in <code class="docutils literal notranslate"><span class="pre">tutorials/Al/openmx/resistivity/ref/</span></code> ,
-which can be used to compare with your own results to verify that <strong>QTrans</strong> is running correctly.</p>
-<p>The directory contains <code class="docutils literal notranslate"><span class="pre">input-dense.yaml</span></code>, <code class="docutils literal notranslate"><span class="pre">input-sparse.yaml</span></code>, and
-the reference outputs in <code class="docutils literal notranslate"><span class="pre">ref/</span></code>.</p>
-<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>cd tutorials/Al/openmx/resistivity/ &amp;&amp; ls
-input-dense.yaml  input-sparse.yaml ref/
-</pre></div>
-</div>
-<p>The historical dense example below uses a 16x16x16 k/q-point grid.
-Use the sparse configuration provided later in this tutorial for new calculations.
-The smearings for both k-point and q-point integrations are set to 40 meV using <code class="docutils literal notranslate"><span class="pre">smeark:</span> <span class="pre">40</span></code> and
-<code class="docutils literal notranslate"><span class="pre">smearq:</span> <span class="pre">40</span></code>. The smearing type is set to the derivative of the Fermi-Dirac function via <code class="docutils literal notranslate"><span class="pre">gauss_type:</span> <span class="pre">-99</span></code>.
-Here <code class="docutils literal notranslate"><span class="pre">smeark</span></code> sets the electronic kernel width; it is independent of
-<code class="docutils literal notranslate"><span class="pre">temperature</span></code>. The transport spectrum uses Gaussian broadening for delta functions.
-The temperature is set to the room temperature with <code class="docutils literal notranslate"><span class="pre">temperature:</span> <span class="pre">300.0</span></code>.
-Other necessary settings for the resistivity calculation are specified in the <code class="docutils literal notranslate"><span class="pre">resistivity</span></code> block.
-The parameter <code class="docutils literal notranslate"><span class="pre">ziman_nc</span></code> represents the number of carriers per unit cell in the Ziman’s resistivity formula.
-It can be set manually.
-If not set, <strong>QTrans</strong> will automatically estimate it based on the number of band crossings at the Fermi level,
-which usually yields a good approximation.
-In this case, we use the value estimated by <strong>QTrans</strong> by leaving it unset; both reference runs report 2.0 carriers per unit cell.</p>
-<p>The complete <code class="docutils literal notranslate"><span class="pre">input-dense.yaml</span></code> is:</p>
+<p>Save the following input as <code class="docutils literal notranslate"><span class="pre">rho.yaml</span></code> in the Al example directory
+<code class="docutils literal notranslate"><span class="pre">tutorials/Al/openmx/resistivity/</span></code>. The paths assume the input data
+are in <code class="docutils literal notranslate"><span class="pre">../data/</span></code>. The coarse meshes illustrate the workflow. Check convergence
+with respect to sampling, broadening and energy windows before comparing
+with experiment.</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'resistivity'</span>
 <span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
 <span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
 <span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
-
-<span class="nt">advanced</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">False</span>
-
-<span class="nt">phonon</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">supercell_matrix</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[[</span><span class="nv">3.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">3</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">],</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">3</span><span class="p p-Indicator">]]</span>
-<span class="w">  </span><span class="nt">unitcell_filename</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/Al-pri.vasp</span>
-<span class="w">  </span><span class="nt">force_infos_filename</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/FORCE_SETS</span>
-
-<span class="nt">epc</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">grad_mat_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/grad_mat.npy</span>
-<span class="w">  </span><span class="nt">mat_info_sc_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/mat_info_sc.npy</span>
-<span class="w">  </span><span class="nt">cell_range_cut</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">2</span><span class="p p-Indicator">,</span><span class="nv">2</span><span class="p p-Indicator">,</span><span class="nv">2</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">phonon_frequency_cutoff</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span>
-
-<span class="nt">transport</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">k_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">q_size</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">,</span><span class="nv">16</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">bands_indices</span><span class="p">:</span><span class="w"> </span><span class="s">'1-6'</span>
-<span class="w">  </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">300.0</span>
-<span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
-<span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
-<span class="w">  </span><span class="nt">gauss_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">-99</span>
-<span class="w">  </span><span class="nt">e_thr</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">120</span>
-
-<span class="nt">resistivity</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">omega_range</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">50</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">omega_step</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.05</span>
-</pre></div>
-</div>
-<p>Launch the <strong>QTrans</strong> calculation with:</p>
-<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>mpirun -np 8 QTrans_run --config ./input-dense.yaml &gt; dense_kq16.out
-</pre></div>
-</div>
-<p>Runtime depends on the hardware and parallel configuration.
-At the end of the run, you should see output like this:</p>
-<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>Ziman's resistance(micro-Ohm*cm) =   9.0476e-01
-Allen's resistance(micro-Ohm*cm) =   2.8562e+00
-</pre></div>
-</div>
-<p>After the calculation, <strong>QTrans</strong> generates a file named <code class="docutils literal notranslate"><span class="pre">a2f.dat</span></code>, which contains
-the isotropic Eliashberg spectral function
-<span class="math notranslate nohighlight">\(\alpha^2 F(\omega)\)</span>
-and the isotropic Eliashberg transport spectral function
-<span class="math notranslate nohighlight">\(\alpha_{tr}^2 F(\omega)\)</span>, evaluated within the phonon energy range specified by <code class="docutils literal notranslate"><span class="pre">omega_range</span></code>,
-using a step size of <code class="docutils literal notranslate"><span class="pre">omega_step</span></code>. Here, the range is 0–50 meV and
-the step is 0.05 meV. The columns are phonon energy (meV),
-<span class="math notranslate nohighlight">\(\alpha_{tr}^2F(\omega)\)</span>, and <span class="math notranslate nohighlight">\(\alpha^2F(\omega)\)</span>, respectively.
-Preserve the dense-run spectrum before starting the sparse calculation:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cp<span class="w"> </span>a2f.dat<span class="w"> </span>a2f_dense.dat
-</pre></div>
-</div>
-<p>The recommended sparse example calculates the electrical resistivity as follows.
-The complete <code class="docutils literal notranslate"><span class="pre">input-sparse.yaml</span></code> is:</p>
-<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">basic</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cal_mode</span><span class="p">:</span><span class="w"> </span><span class="s">'resistivity'</span>
-<span class="w">  </span><span class="nt">graph_data_path_uc</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../data/graph_data.npz</span>
-<span class="w">  </span><span class="nt">nao_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">14</span>
-<span class="w">  </span><span class="nt">Ham_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">openmx</span>
-<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="s">'./'</span>
+<span class="w">  </span><span class="nt">outdir</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./rho_300K</span>
 
 <span class="nt">advanced</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">read_sparse_grad_mat</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
@@ -235,67 +145,53 @@ The complete <code class="docutils literal notranslate"><span class="pre">input-
 <span class="w">  </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">300.0</span>
 <span class="w">  </span><span class="nt">smeark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
 <span class="w">  </span><span class="nt">smearq</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40</span>
-<span class="w">  </span><span class="nt">gauss_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">-99</span>
+<span class="w">  </span><span class="nt">gauss_type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span>
 <span class="w">  </span><span class="nt">e_thr</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">120</span>
 
-<span class="nt">resistivity</span><span class="p">:</span>
+<span class="nt">conductivity</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">mob_level</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">erta</span>
+<span class="w">  </span><span class="nt">over_band_edge</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.2</span>
+</pre></div>
+</div>
+<p>Run the calculation from that directory.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>mpirun<span class="w"> </span>-np<span class="w"> </span><span class="m">8</span><span class="w"> </span>QTrans_run<span class="w"> </span>--config<span class="w"> </span>rho.yaml
+</pre></div>
+</div>
+<p>The default solver is ERTA. For an iterative calculation, set
+<a class="reference internal" href="../keywords/calculator.html#cal-mob-level"><span class="std std-ref">mob_level</span></a> to <code class="docutils literal notranslate"><span class="pre">ibte</span></code> and check that the iterations
+converge. The solver settings belong in the <code class="docutils literal notranslate"><span class="pre">conductivity</span></code> block.</p>
+</section>
+<section id="reading-the-result">
+<h2>Reading the result<a class="headerlink" href="#reading-the-result" title="Link to this heading"></a></h2>
+<p>The log and <code class="docutils literal notranslate"><span class="pre">rho_300K/resistivity.dat</span></code> give the Cartesian tensor.</p>
+<ul class="simple">
+<li><p>For bulk Al, the three diagonal entries in <span class="math notranslate nohighlight">\(\mu\Omega\,\mathrm{cm}\)</span>
+should agree by cubic symmetry. Off-diagonal entries should be nearly
+zero. In anisotropic metals, use the appropriate tensor component.</p></li>
+<li><p>For a sheet in the xy plane, set <code class="docutils literal notranslate"><span class="pre">advanced.system_2D:</span> <span class="pre">true</span></code> and use
+one k and q point along z. The in-plane result is a two-by-two sheet
+resistance tensor in ohms per square.</p></li>
+</ul>
+</section>
+<section id="transport-spectra">
+<h2>Transport spectra<a class="headerlink" href="#transport-spectra" title="Link to this heading"></a></h2>
+<p>To obtain <code class="docutils literal notranslate"><span class="pre">a2f.dat</span></code> separately, change <code class="docutils literal notranslate"><span class="pre">basic.cal_mode</span></code> to
+<code class="docutils literal notranslate"><span class="pre">transport_spectrum</span></code>, choose a new <code class="docutils literal notranslate"><span class="pre">basic.outdir</span></code>, and replace the
+<code class="docutils literal notranslate"><span class="pre">conductivity</span></code> block with the following optional grid settings.</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">transport_spectrum</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">omega_range</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">50</span><span class="p p-Indicator">]</span>
 <span class="w">  </span><span class="nt">omega_step</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.05</span>
 </pre></div>
 </div>
-<p>The same calculation can be performed using:</p>
-<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>mpirun -np 8 QTrans_run --config ./input-sparse.yaml &gt; sparse_kq16.out
-</pre></div>
-</div>
-<p>At the end of the run, you should see output similar to the following:</p>
-<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>Ziman's resistance(micro-Ohm*cm) =   9.0455e-01
-Allen's resistance(micro-Ohm*cm) =   2.8555e+00
-</pre></div>
-</div>
-<p>The sparse configuration explicitly retains the default
-<code class="docutils literal notranslate"><span class="pre">advanced.read_sparse_grad_mat:</span> <span class="pre">True</span></code> and reads <code class="docutils literal notranslate"><span class="pre">grad_mat_sparse.npy</span></code>.
-The historical sparse results differ by approximately 0.03% or less from
-the dense results for both formulas. After this run, preserve
-the spectrum with:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cp<span class="w"> </span>a2f.dat<span class="w"> </span>a2f_sparse.dat
-</pre></div>
-</div>
-<p>The reference spectra are provided as <code class="docutils literal notranslate"><span class="pre">ref/a2f_dense.dat</span></code> and
-<code class="docutils literal notranslate"><span class="pre">ref/a2f_sparse.dat</span></code>. Both configurations write to the current directory,
-so the second run replaces <code class="docutils literal notranslate"><span class="pre">a2f.dat</span></code> unless it is copied first.
-As shown in our coarse test, Allen’s formula produces resistivity values that are in better agreement with the
-experimental result (2.73 <span class="math notranslate nohighlight">\(\mu\Omega\cdot\text{cm}\)</span>).
-The agreement of the dense and sparse calculations does not establish
-convergence with respect to sampling or smearing.</p>
-<p>We can further plot the Eliashberg spectral functions and extract the electron-phonon coupling strengths
-(<span class="math notranslate nohighlight">\(\lambda\)</span> and <span class="math notranslate nohighlight">\(\lambda_{tr}\)</span>) using the <code class="docutils literal notranslate"><span class="pre">a2f.dat</span></code> file.
-The converged results are shown in Figure 1.</p>
-<figure class="align-default" id="id3">
-<a class="reference internal image-reference" href="../_images/a2f_Al.png"><img alt="a2f_Al.png" src="../_images/a2f_Al.png" style="width: 450px; height: 450px;" />
-</a>
-<figcaption>
-<p><span class="caption-text"><strong>Figure 1:</strong> The converged Eliashberg and transport spectral functions of Al.</span><a class="headerlink" href="#id3" title="Link to this image"></a></p>
-</figcaption>
-</figure>
+<p>For nonmagnetic Al, the columns are phonon energy in meV,
+<span class="math notranslate nohighlight">\(\alpha_{\mathrm{tr}}^2F(\omega)\)</span>, and <span class="math notranslate nohighlight">\(\alpha^2F(\omega)\)</span>.
+See <a class="reference internal" href="../theory/resistivity.html#theory-transport-spectrum"><span class="std std-ref">Transport Eliashberg Spectral Function</span></a> for the definitions.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>Both Allen’s and Ziman’s formulas are derived under the assumption of isotropy, and
-are therefore generally suitable only for isotropic metals.</p>
+<p>Older inputs may contain a <code class="docutils literal notranslate"><span class="pre">resistivity</span></code> block. This block is ignored
+with a warning in resistivity calculations. Remove <code class="docutils literal notranslate"><span class="pre">ziman_nc</span></code> and move
+any spectral grid settings to a separate <code class="docutils literal notranslate"><span class="pre">transport_spectrum</span></code> run.</p>
 </div>
-<p>Because <span class="math notranslate nohighlight">\(\rho = \sigma^{-1}\)</span>, one can also obtain the resistivity by computing the conductivity using either the IBTE or ERTA method,
-as introduced in the <a class="reference internal" href="conduct.html#tutorial-conductivity"><span class="std std-ref">Conductivity Calculation</span></a> section.
-This approach is not limited to isotropic metals and is applicable to all metallic systems.</p>
-<p>At convergence, the calculated electrical resistivity results comparing with the
-experimental results <span class="bibtex-citation" id="id1">[<a class="reference internal" href="../intro/refers.html#id11" title="P. D. Desai, H. M. James, and C. Y. Ho. Electrical resistivity of aluminum and manganese. Journal of Physical and Chemical Reference Data, 13(4):1131-1172, 10 1984. URL: https://doi.org/10.1063/1.555725, doi:10.1063/1.555725.">10</a>]</span> at different temperatures, are shown in Figure 2.</p>
-<figure class="align-default" id="id4">
-<a class="reference internal image-reference" href="../_images/resistivity_Al.png"><img alt="resistivity_Al.png" src="../_images/resistivity_Al.png" style="width: 450px; height: 450px;" />
-</a>
-<figcaption>
-<p><span class="caption-text"><strong>Figure 2:</strong> The converged resistivities of Al calculated with MRTA and derived from IBTE
-conductivity results using <strong>QTrans</strong>.
-The experimental data are taken from ref <span class="bibtex-citation" id="id2">[<a class="reference internal" href="../intro/refers.html#id11" title="P. D. Desai, H. M. James, and C. Y. Ho. Electrical resistivity of aluminum and manganese. Journal of Physical and Chemical Reference Data, 13(4):1131-1172, 10 1984. URL: https://doi.org/10.1063/1.555725, doi:10.1063/1.555725.">10</a>]</span>.</span><a class="headerlink" href="#id4" title="Link to this image"></a></p>
-</figcaption>
-</figure>
 </section>
 </section>
 

@@ -73,7 +73,7 @@
 <li class="toctree-l4"><a class="reference internal" href="#superconductivity-block">superconductivity block</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#pomega-block">pomega block</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#breakdown-block">breakdown block</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#resistivity-block">resistivity block</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#transport-spectrum-block">transport_spectrum block</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#boltzmann-block">boltzmann block</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#self-energy-block">self-energy block</a></li>
 </ul>
@@ -260,11 +260,10 @@ block_name2:
 <a class="reference internal" href="#cal-fbd-effective-mass"><span class="std std-ref">fbd_effective_mass</span></a>,
 <a class="reference internal" href="#cal-fbd-exp-bandgap"><span class="std std-ref">fbd_exp_bandgap</span></a></p>
 </div></blockquote>
-<p><strong>Block &lt;resistivity&gt;</strong></p>
+<p><strong>Block &lt;transport_spectrum&gt;</strong></p>
 <blockquote>
-<div><p><a class="reference internal" href="#cal-ziman-nc"><span class="std std-ref">ziman_nc</span></a>,
-<a class="reference internal" href="#cal-omega-range-resistivity"><span class="std std-ref">omega_range</span></a>,
-<a class="reference internal" href="#cal-omega-step-resistivity"><span class="std std-ref">omega_step</span></a></p>
+<div><p><a class="reference internal" href="#cal-omega-range-transport-spectrum"><span class="std std-ref">omega_range</span></a>,
+<a class="reference internal" href="#cal-omega-step-transport-spectrum"><span class="std std-ref">omega_step</span></a></p>
 </div></blockquote>
 <p><strong>Block &lt;boltzmann&gt;</strong></p>
 <blockquote>
@@ -294,9 +293,11 @@ block_name2:
 <h3>basic block<a class="headerlink" href="#basic-block" title="Link to this heading"></a></h3>
 <div class="param-card basic docutils container" id="cal-cal-mode">
 <div class="param-header">cal_mode</div><div class="param-meta">Options: <code>'band' | 'phonon' | 'dos' | 'epc' | 'superconductivity' | 'pomega' | 'conductivity' | </br>
-'breakdown' | 'resistivity' | 'boltzmann'</code><br>Default: <code><b><i>MUST SET BY USER</i></b></code></div><div class="param-desc docutils container">
+'breakdown' | 'resistivity' | 'transport_spectrum' | 'boltzmann'</code><br>Default: <code><b><i>MUST SET BY USER</i></b></code></div><div class="param-desc docutils container">
 <blockquote>
-<div><p>Calculation mode.</p>
+<div><p>Calculation mode. For metals, use <code class="docutils literal notranslate"><span class="pre">resistivity</span></code> for the resistivity
+tensor or <code class="docutils literal notranslate"><span class="pre">transport_spectrum</span></code> for the Eliashberg spectra.
+See <a class="reference internal" href="../tutorials/resist.html"><span class="doc">Resistivity Calculation</span></a> for input examples.</p>
 </div></blockquote>
 </div>
 <div class="param-block">basic</div></div>
@@ -481,7 +482,7 @@ atoms) bytes. Fixed-k sparse paths instead check that all selected
 projections and phased initial waves fit together. Dense calculations
 use the cut cell list and include the wave and phase keys in sizing.</p>
 <p>In spinor calculations, sparse EPC paths and grids, electron and phonon
-self-energies, and resistivity preserve the complex gradient even when
+self-energies, and transport spectra preserve the complex gradient even when
 the cache is disabled or too small. Older real-only contractions in
 EPC paths, electron self-energies and resistivity could misread complex
 gradients. Recheck affected results obtained with those routines.</p>
@@ -989,7 +990,7 @@ Band indices start from 1.</p>
 <div><p>Energy broadening (in meV). In scattering-rate calculations, it broadens
 the energy-conservation delta function involving the electronic energy
 difference and phonon absorption or emission. In superconductivity and
-resistivity spectra, it broadens the phonon-energy delta function on the
+transport spectra, it broadens the phonon-energy delta function on the
 spectral energy grid. It is a numerical width, not a phonon temperature.</p>
 </div></blockquote>
 </div>
@@ -1116,7 +1117,7 @@ system, or <span class="math notranslate nohighlight">\(\mathrm{cm}^{-2}\)</span
 <div class="param-card conductivity docutils container" id="cal-mob-level">
 <div class="param-header">mob_level</div><div class="param-meta">Options: <code>'erta' | 'ibte'</code><br>Default: <code>'erta'</code></div><div class="param-desc docutils container">
 <blockquote>
-<div><p>Specifies the method used for electrical conductivity calculation.</p>
+<div><p>Selects the solver for <code class="docutils literal notranslate"><span class="pre">conductivity</span></code> and <code class="docutils literal notranslate"><span class="pre">resistivity</span></code> calculations.</p>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">erta</span></code>: Self-energy relaxation time approximation.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">ibte</span></code>: Iterative Boltzmann Transport Equation approach.</p></li>
@@ -1163,9 +1164,9 @@ for more details.</p>
 <blockquote>
 <div><p>Absolute convergence threshold for the iterative Boltzmann Transport
 Equation (IBTE). The maximum change in tensor components between
-consecutive iterations is compared with this value: conductivity in
-S/m for metals, or mobility in <span class="math notranslate nohighlight">\(\mathrm{cm}^2/(\mathrm{V}\,\mathrm{s})\)</span>
-for semiconductors. This parameter is only effective when
+consecutive iterations is compared with this value. Use S/m for bulk
+metals, S for two-dimensional metals and <span class="math notranslate nohighlight">\(\mathrm{cm}^2/(\mathrm{V}\,\mathrm{s})\)</span>
+for semiconductor mobility. This parameter is only effective when
 <code class="docutils literal notranslate"><span class="pre">mob_level:</span> <span class="pre">ibte</span></code>.</p>
 </div></blockquote>
 </div>
@@ -1309,41 +1310,23 @@ in intrinsic breakdown field strength formula.</p>
 <div class="param-block">breakdown</div></div>
 <p><a class="reference internal" href="#cal-title-keywords"><span class="std std-ref">Back to top</span></a></p>
 </section>
-<section id="resistivity-block">
-<h3>resistivity block<a class="headerlink" href="#resistivity-block" title="Link to this heading"></a></h3>
-<div class="param-card resistivity docutils container" id="cal-ziman-nc">
-<div class="param-header">ziman_nc</div><div class="param-meta">Options: <code><b><i>*FLOAT*</i></b></code><br>Default: <code>-9999.9</code></div><div class="param-desc docutils container">
-<blockquote>
-<div><p>Number of charge carriers per unit cell used in Ziman’s resistivity formula.
-If set to a negative value, <strong>QTrans</strong> will automatically estimate it based
-on the number of band crossings at the Fermi level. This is a heuristic
-estimate, not a carrier-density integral. Zero is invalid because this
-quantity enters the denominator of the resistivity formula.</p>
-</div></blockquote>
-</div>
-<div class="param-block">resistivity</div></div>
-<p><a class="reference internal" href="#cal-title-keywords"><span class="std std-ref">Back to top</span></a></p>
-<div class="param-card resistivity docutils container" id="cal-omega-range-resistivity">
+<section id="transport-spectrum-block">
+<h3>transport_spectrum block<a class="headerlink" href="#transport-spectrum-block" title="Link to this heading"></a></h3>
+<div class="param-card transport_spectrum docutils container" id="cal-omega-range-transport-spectrum">
 <div class="param-header">omega_range</div><div class="param-meta">Options: <code><b><i>*LIST[FLOAT,FLOAT]*</i></b></code><br>Default: <code>[0, 100]</code></div><div class="param-desc docutils container">
 <blockquote>
-<div><p>Specifies the energy range (in meV),
-given as <strong>[min, max]</strong>,
-over which the Eliashberg spectral function <span class="math notranslate nohighlight">\(\alpha^2 F(\omega)\)</span> and
-the Eliashberg transport spectral function <span class="math notranslate nohighlight">\(\alpha_{tr}^2 F(\omega)\)</span>
-will be calculated.</p>
+<div><p>Phonon energy range in meV for the spectra in <code class="docutils literal notranslate"><span class="pre">a2f.dat</span></code>.</p>
 </div></blockquote>
 </div>
-<div class="param-block">resistivity</div></div>
+<div class="param-block">transport spectrum</div></div>
 <p><a class="reference internal" href="#cal-title-keywords"><span class="std std-ref">Back to top</span></a></p>
-<div class="param-card resistivity docutils container" id="cal-omega-step-resistivity">
-<div class="param-header">omega_step</div><div class="param-meta">Options: <code><b><i>*INT*</i></b></code><br>Default: <code>200</code></div><div class="param-desc docutils container">
+<div class="param-card transport_spectrum docutils container" id="cal-omega-step-transport-spectrum">
+<div class="param-header">omega_step</div><div class="param-meta">Options: <code><b><i>*FLOAT*</i></b></code><br>Default: <code>0.01</code></div><div class="param-desc docutils container">
 <blockquote>
-<div><p>Specifies the energy step (in meV)
-used for calculating the Eliashberg spectral function <span class="math notranslate nohighlight">\(\alpha^2 F(\omega)\)</span>
-or the Eliashberg transport spectral function <span class="math notranslate nohighlight">\(\alpha_{tr}^2 F(\omega)\)</span>.</p>
+<div><p>Positive energy spacing in meV for the spectral grid.</p>
 </div></blockquote>
 </div>
-<div class="param-block">resistivity</div></div>
+<div class="param-block">transport spectrum</div></div>
 <p><a class="reference internal" href="#cal-title-keywords"><span class="std std-ref">Back to top</span></a></p>
 </section>
 <section id="boltzmann-block">

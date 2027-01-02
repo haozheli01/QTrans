@@ -262,13 +262,15 @@ W\left(\frac{\varepsilon_F-\varepsilon_{\nu\mathbf{k}}}{\eta}\right),\]</div>
 \qquad
 W_{\mathrm{FD}}(x)=\frac{1}{1+\exp(-x)}.\]</div>
 <p>Both satisfy <span class="math notranslate nohighlight">\(dW/dx=K(x)\)</span>. The electronic DOS workflow uses
-<code class="docutils literal notranslate"><span class="pre">dos_smear</span></code> and <code class="docutils literal notranslate"><span class="pre">dos_gauss_type</span></code> for this search; transport-related
-metallic searches use <code class="docutils literal notranslate"><span class="pre">smeark</span></code> and <code class="docutils literal notranslate"><span class="pre">gauss_type</span></code>.</p>
+<code class="docutils literal notranslate"><span class="pre">dos_smear</span></code> and <code class="docutils literal notranslate"><span class="pre">dos_gauss_type</span></code> for this search. For metallic
+<code class="docutils literal notranslate"><span class="pre">conductivity</span></code> and <code class="docutils literal notranslate"><span class="pre">resistivity</span></code>, the search uses the thermal width
+at <code class="docutils literal notranslate"><span class="pre">transport.temperature</span></code> and <code class="docutils literal notranslate"><span class="pre">gauss_type</span></code>. The <code class="docutils literal notranslate"><span class="pre">transport_spectrum</span></code>
+search uses <code class="docutils literal notranslate"><span class="pre">smeark</span></code> and <code class="docutils literal notranslate"><span class="pre">gauss_type</span></code>.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p><code class="docutils literal notranslate"><span class="pre">gauss_type</span></code> is not a global switch for all delta functions. In the
 current implementation, electron-phonon scattering rates, breakdown
-energy averages, and the scalar transport spectra used for resistivity
+energy averages, and the spectra in <code class="docutils literal notranslate"><span class="pre">transport_spectrum</span></code>
 use Gaussian kernels. Superconducting pairing spectra apply <code class="docutils literal notranslate"><span class="pre">gauss_type</span></code>
 to the electronic Fermi-surface delta functions, while their
 phonon-energy broadening remains Gaussian. Changing <code class="docutils literal notranslate"><span class="pre">gauss_type</span></code> to

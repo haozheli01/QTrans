@@ -154,11 +154,10 @@ Blocks
             :ref:`fbd_effective_mass <cal_fbd_effective_mass>`,
             :ref:`fbd_exp_bandgap <cal_fbd_exp_bandgap>`
 
-        **Block <resistivity>**
+        **Block <transport_spectrum>**
 
-            :ref:`ziman_nc <cal_ziman_nc>`,
-            :ref:`omega_range <cal_omega_range_resistivity>`,
-            :ref:`omega_step <cal_omega_step_resistivity>`
+            :ref:`omega_range <cal_omega_range_transport_spectrum>`,
+            :ref:`omega_step <cal_omega_step_transport_spectrum>`
 
         **Block <boltzmann>**
 
@@ -188,11 +187,13 @@ basic block
 .. _cal_cal_mode:
 .. param-card:: cal_mode
    :options: 'band' | 'phonon' | 'dos' | 'epc' | 'superconductivity' | 'pomega' | 'conductivity' | </br>
-    'breakdown' | 'resistivity' | 'boltzmann'
+    'breakdown' | 'resistivity' | 'transport_spectrum' | 'boltzmann'
    :default: <b><i>MUST SET BY USER</i></b>
    :block: basic
 
-    Calculation mode.
+    Calculation mode. For metals, use ``resistivity`` for the resistivity
+    tensor or ``transport_spectrum`` for the Eliashberg spectra.
+    See :doc:`../tutorials/resist` for input examples.
 
 :ref:`Back to top <cal_title_keywords>`
 
@@ -400,7 +401,7 @@ advanced block
     use the cut cell list and include the wave and phase keys in sizing.
 
     In spinor calculations, sparse EPC paths and grids, electron and phonon
-    self-energies, and resistivity preserve the complex gradient even when
+    self-energies, and transport spectra preserve the complex gradient even when
     the cache is disabled or too small. Older real-only contractions in
     EPC paths, electron self-energies and resistivity could misread complex
     gradients. Recheck affected results obtained with those routines.
@@ -1006,7 +1007,7 @@ transport block
     Energy broadening (in meV). In scattering-rate calculations, it broadens
     the energy-conservation delta function involving the electronic energy
     difference and phonon absorption or emission. In superconductivity and
-    resistivity spectra, it broadens the phonon-energy delta function on the
+    transport spectra, it broadens the phonon-energy delta function on the
     spectral energy grid. It is a numerical width, not a phonon temperature.
 
 :ref:`Back to top <cal_title_keywords>`
@@ -1161,7 +1162,7 @@ conductivity block
    :default: 'erta'
    :block: conductivity
 
-    Specifies the method used for electrical conductivity calculation.
+    Selects the solver for ``conductivity`` and ``resistivity`` calculations.
 
     - ``erta``: Self-energy relaxation time approximation.  
     - ``ibte``: Iterative Boltzmann Transport Equation approach.
@@ -1217,9 +1218,9 @@ conductivity block
 
     Absolute convergence threshold for the iterative Boltzmann Transport
     Equation (IBTE). The maximum change in tensor components between
-    consecutive iterations is compared with this value: conductivity in
-    S/m for metals, or mobility in :math:`\mathrm{cm}^2/(\mathrm{V}\,\mathrm{s})`
-    for semiconductors. This parameter is only effective when
+    consecutive iterations is compared with this value. Use S/m for bulk
+    metals, S for two-dimensional metals and :math:`\mathrm{cm}^2/(\mathrm{V}\,\mathrm{s})`
+    for semiconductor mobility. This parameter is only effective when
     ``mob_level: ibte``.
 
 :ref:`Back to top <cal_title_keywords>`
@@ -1389,46 +1390,26 @@ breakdown block
 
 :ref:`Back to top <cal_title_keywords>`
 
-resistivity block
-^^^^^^^^^^^^^^^^^^
+transport_spectrum block
+^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. _cal_ziman_nc:
-.. param-card:: ziman_nc
-   :options: <b><i>*FLOAT*</i></b>
-   :default: -9999.9
-   :block: resistivity
-
-    Number of charge carriers per unit cell used in Ziman's resistivity formula.  
-    If set to a negative value, **QTrans** will automatically estimate it based
-    on the number of band crossings at the Fermi level. This is a heuristic
-    estimate, not a carrier-density integral. Zero is invalid because this
-    quantity enters the denominator of the resistivity formula.
-
-:ref:`Back to top <cal_title_keywords>`
-
-.. _cal_omega_range_resistivity:
+.. _cal_omega_range_transport_spectrum:
 .. param-card:: omega_range
    :options: <b><i>*LIST[FLOAT,FLOAT]*</i></b>
    :default: [0, 100]
-   :block: resistivity
+   :block: transport_spectrum
 
-    Specifies the energy range (in meV),
-    given as **[min, max]**,
-    over which the Eliashberg spectral function :math:`\alpha^2 F(\omega)` and 
-    the Eliashberg transport spectral function :math:`\alpha_{tr}^2 F(\omega)`
-    will be calculated.
+    Phonon energy range in meV for the spectra in ``a2f.dat``.
 
 :ref:`Back to top <cal_title_keywords>`
 
-.. _cal_omega_step_resistivity:
+.. _cal_omega_step_transport_spectrum:
 .. param-card:: omega_step
-   :options: <b><i>*INT*</i></b>
-   :default: 200
-   :block: resistivity
+   :options: <b><i>*FLOAT*</i></b>
+   :default: 0.01
+   :block: transport_spectrum
 
-    Specifies the energy step (in meV)
-    used for calculating the Eliashberg spectral function :math:`\alpha^2 F(\omega)`
-    or the Eliashberg transport spectral function :math:`\alpha_{tr}^2 F(\omega)`.
+    Positive energy spacing in meV for the spectral grid.
 
 :ref:`Back to top <cal_title_keywords>`
 
